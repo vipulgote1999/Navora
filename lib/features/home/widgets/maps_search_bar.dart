@@ -41,7 +41,9 @@ Future<List<PlaceSearchResult>> fetchSuggestions({
           lng: lng,
           client: client,
         );
-  cache.put(key, results);
+  // Never cache empties: a transient failure must not poison the query
+  // for the full TTL — the next identical search re-hits the network.
+  if (results.isNotEmpty) cache.put(key, results);
   return results;
 }
 

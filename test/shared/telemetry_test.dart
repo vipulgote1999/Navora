@@ -112,4 +112,21 @@ void main() {
     expect(searches.first['source'], 'nominatim');
     expect(searches.first['ok'], isFalse);
   });
+
+  test('photon failure never logs a healthy ok:true', () async {
+    final repo = PlacesRepository();
+    final results = await repo.searchPhoton(
+      query: 'pune',
+      client: MockClient((_) async => http.Response('x', 500)),
+    );
+    expect(results, isEmpty);
+    final searches =
+        logged.where((e) => e['event'] == 'place_search').toList();
+    expect(searches, hasLength(1));
+    expect(searches.first['source'], 'photon');
+    // autocomplete swallows transport failures to [], so ok:true would be
+    // a lie during a throttle/ban — only the result count is reported.
+    expect(searches.first.containsKey('ok'), isFalse);
+    expect(searches.first['count'], 0);
+  });
 }

@@ -182,6 +182,7 @@ void setRouteEndpoints(WidgetRef ref, LatLng? origin, LatLng? destination) {
   ref.read(routeDestinationProvider.notifier).state = destination;
   ref.read(selectedRouteIndexProvider.notifier).state = 0;
   ref.read(waypointsProvider.notifier).state = const [];
+  ref.read(routeNoticeProvider.notifier).state = null;
 }
 
 /// Swaps origin and destination (Maps swap control) and refetches.
@@ -189,7 +190,6 @@ void swapRouteEndpoints(WidgetRef ref) {
   final origin = ref.read(routeOriginProvider);
   final destination = ref.read(routeDestinationProvider);
   setRouteEndpoints(ref, destination, origin);
-  ref.read(routeNoticeProvider.notifier).state = null;
 }
 
 /// Clears the route and exits navigation mode.

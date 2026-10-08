@@ -92,6 +92,27 @@ void main() {
         isNotNull,
       );
     });
+
+    test('empty results are not cached across failures', () async {
+      var photonCalls = 0;
+      final cache = SearchCache();
+      Future<List<PlaceSearchResult>> run() => fetchSuggestions(
+            places: PlacesRepository(),
+            cache: cache,
+            query: 'pune',
+            lat: 18.52,
+            lng: 73.85,
+            client: MockClient((req) async {
+              if (req.url.host.contains('photon')) photonCalls++;
+              return http.Response('boom', 500);
+            }),
+          );
+      expect(await run(), isEmpty);
+      expect(await run(), isEmpty);
+      // A poisoned empty entry would have served the second call from
+      // cache (photonCalls == 1); failures must re-hit the network.
+      expect(photonCalls, 2);
+    });
   });
 
   testWidgets('search bar has menu, mic, avatar semantics', (t) async {

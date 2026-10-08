@@ -124,6 +124,11 @@ out 60;
 
   /// Autocompletes [query] via Photon (single call site for `MapsSearchBar`
   /// via [fetchSuggestions]).
+  ///
+  /// Logs `place_search` with the result count but no `ok` flag:
+  /// [PhotonRepository.autocomplete] degrades every transport failure to
+  /// `[]`, so success and throttling are indistinguishable downstream and
+  /// `ok:true` would mask a ban.
   Future<List<PlaceSearchResult>> searchPhoton({
     required String query,
     double? lat,
@@ -131,28 +136,17 @@ out 60;
     http.Client? client,
   }) async {
     final stopwatch = Stopwatch()..start();
-    try {
-      final results = await PhotonRepository().autocomplete(
-        query: query,
-        lat: lat,
-        lng: lng,
-        client: client,
-      );
-      Telemetry.event('place_search', {
-        'source': 'photon',
-        'ms': stopwatch.elapsedMilliseconds,
-        'ok': true,
-        'count': results.length,
-      });
-      return results;
-    } catch (_) {
-      Telemetry.event('place_search', {
-        'source': 'photon',
-        'ms': stopwatch.elapsedMilliseconds,
-        'ok': false,
-        'count': 0,
-      });
-      return const [];
-    }
+    final results = await PhotonRepository().autocomplete(
+      query: query,
+      lat: lat,
+      lng: lng,
+      client: client,
+    );
+    Telemetry.event('place_search', {
+      'source': 'photon',
+      'ms': stopwatch.elapsedMilliseconds,
+      'count': results.length,
+    });
+    return results;
   }
 }
