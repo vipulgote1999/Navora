@@ -59,6 +59,8 @@ class _MapShellState extends ConsumerState<MapShell>
     _syncTracking();
     // One-shot hydrate of saved trip ids; failures stay in-memory only.
     unawaited(loadSavedTripIds(ref));
+    // One-shot hydrate of the saved map style; same silent fallback.
+    unawaited(loadMapStyle(ref));
     // Startup location prompt: once per installation. Post-frame so the
     // system dialog opens over the first rendered map frame; on grant the
     // silent auto-start below picks up tracking immediately.
@@ -401,7 +403,7 @@ class _MapStyleButton extends ConsumerWidget {
         onPressed: () {
           final next =
               MapStyle.values[(style.index + 1) % MapStyle.values.length];
-          ref.read(mapStyleProvider.notifier).state = next;
+          unawaited(saveMapStyle(ref, next));
         },
         child: const Icon(Icons.layers_outlined),
       ),

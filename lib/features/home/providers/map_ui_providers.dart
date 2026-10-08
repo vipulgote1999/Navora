@@ -79,6 +79,35 @@ final mapMutedProvider = StateProvider<bool>((ref) => false);
 /// listens and animates bearing back to north without leaving follow mode.
 final compassResetNonceProvider = StateProvider<int>((ref) => 0);
 
+/// Prefs key for the base-map style (style name string).
+const mapStyleKey = 'navora_map_style';
+
+/// Loads the saved style from prefs into [mapStyleProvider]. Unknown or
+/// missing values fall back to [MapStyle.standard]. Silent on failure.
+Future<void> loadMapStyle(WidgetRef ref) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final name = prefs.getString(mapStyleKey);
+    final style = MapStyle.values.asNameMap()[name];
+    if (style != null) {
+      ref.read(mapStyleProvider.notifier).state = style;
+    }
+  } catch (_) {
+    // Offline/corrupt prefs: keep the default, never throw.
+  }
+}
+
+/// Persists [style] to prefs. Silent on failure.
+Future<void> saveMapStyle(WidgetRef ref, MapStyle style) async {
+  ref.read(mapStyleProvider.notifier).state = style;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(mapStyleKey, style.name);
+  } catch (_) {
+    // Persist failed: in-memory state still updated, never throw.
+  }
+}
+
 /// Default map center (Wagholi, Pune) — shared fallback for map + sheet.
 const defaultMapCenterLat = 18.6545;
 const defaultMapCenterLng = 73.9412;
