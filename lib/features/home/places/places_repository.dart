@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:navora/shared/services/telemetry.dart';
 
 import 'geocode_repository.dart';
 import 'photon_repository.dart';
@@ -92,6 +93,13 @@ out 60;
     }
     final owned = client == null;
     final httpClient = client ?? http.Client();
+    final stopwatch = Stopwatch()..start();
+    void log(bool ok, int count) => Telemetry.event('place_search', {
+          'source': 'nominatim',
+          'ms': stopwatch.elapsedMilliseconds,
+          'ok': ok,
+          'count': count,
+        });
     try {
       final res = await httpClient
           .get(
@@ -99,26 +107,52 @@ out 60;
             headers: {'User-Agent': 'Navora/1.0 (place search)'},
           )
           .timeout(searchTimeout);
-      if (res.statusCode != 200) return const [];
-      return parseSearchResults(jsonDecode(res.body));
+      if (res.statusCode != 200) {
+        log(false, 0);
+        return const [];
+      }
+      final results = parseSearchResults(jsonDecode(res.body));
+      log(true, results.length);
+      return results;
     } catch (_) {
+      log(false, 0);
       return const [];
     } finally {
       if (owned) httpClient.close();
     }
   }
 
-  /// Autocompletes [query] via Photon (single call site for `MapsSearchBar`).
+  /// Autocompletes [query] via Photon (single call site for `MapsSearchBar`
+  /// via [fetchSuggestions]).
   Future<List<PlaceSearchResult>> searchPhoton({
     required String query,
     double? lat,
     double? lng,
     http.Client? client,
-  }) =>
-      PhotonRepository().autocomplete(
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    try {
+      final results = await PhotonRepository().autocomplete(
         query: query,
         lat: lat,
         lng: lng,
         client: client,
       );
+      Telemetry.event('place_search', {
+        'source': 'photon',
+        'ms': stopwatch.elapsedMilliseconds,
+        'ok': true,
+        'count': results.length,
+      });
+      return results;
+    } catch (_) {
+      Telemetry.event('place_search', {
+        'source': 'photon',
+        'ms': stopwatch.elapsedMilliseconds,
+        'ok': false,
+        'count': 0,
+      });
+      return const [];
+    }
+  }
 }

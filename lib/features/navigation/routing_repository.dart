@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'package:navora/shared/services/telemetry.dart';
 
 import 'route_models.dart' as tripmodels;
 
@@ -407,21 +408,30 @@ class RoutingRepository {
     LatLng origin,
     LatLng destination,
   ) async {
+    final stopwatch = Stopwatch()..start();
+    void log(bool ok, int count) => Telemetry.event('route_fetch', {
+          'ms': stopwatch.elapsedMilliseconds,
+          'ok': ok,
+          'count': count,
+        });
     try {
       final res = await httpClient
           .get(uri, headers: const {'User-Agent': 'Navora/1.0 (routing)'})
           .timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) {
         _routeLog('fetchRoutes HTTP ${res.statusCode} for $uri');
+        log(false, 0);
         return const [];
       }
       final parsed = tripmodels.parseOsrmRoutes(jsonDecode(res.body));
       _routeLog('fetchRoutes ok: ${parsed.length} route(s) for '
           '${origin.latitude},${origin.longitude} → '
           '${destination.latitude},${destination.longitude}');
+      log(true, parsed.length);
       return parsed;
     } catch (e) {
       _routeLog('fetchRoutes failed: $e');
+      log(false, 0);
       return const [];
     }
   }
