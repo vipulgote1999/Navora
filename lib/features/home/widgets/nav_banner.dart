@@ -44,234 +44,260 @@ class _NavHeaderBannerState extends ConsumerState<NavHeaderBanner> {
         .skip(current + 1)
         .take(2)
         .toList(growable: false);
+    // Shared expand/collapse action for the banner-tap areas below. Null
+    // when there is nothing to preview, exactly like the old single
+    // GestureDetector.
+    void togglePreview() => setState(() => _expanded = !_expanded);
+    final VoidCallback? onBannerTap = upcoming.isEmpty ? null : togglePreview;
 
     return Semantics(
       label: 'Next maneuver',
       container: true,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        child: GestureDetector(
-          onTap: upcoming.isEmpty
-              ? null
-              : () => setState(() => _expanded = !_expanded),
-          child: Material(
-            elevation: 4,
-            color: const Color(0xFF188038),
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding:
-                  const EdgeInsets.only(top: 16, bottom: 8, left: 16, right: 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: 90,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
+        // The trailing icon column sits OUTSIDE the banner-tap detectors
+        // below, so tapping a control (Show directions, End) can never
+        // toggle `_expanded`. Visual layout is unchanged: same Row order,
+        // widths, and padding as before.
+        child: Material(
+          elevation: 4,
+          color: const Color(0xFF188038),
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding:
+                const EdgeInsets.only(top: 16, bottom: 8, left: 16, right: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: onBannerTap,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Icon(
-                              maneuverIcon(
-                                  step.maneuverType, step.modifier),
-                              color: Colors.white,
-                              size: 55,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'In ${formatStepDistance(toManeuver)}',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              step.instruction,
-                              maxLines: _expanded ? 4 : 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 19,
-                                fontWeight: FontWeight.bold,
-                                height: 1.2,
-                              ),
-                            ),
-                            if (step.ref.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: _ShieldRow(ref: step.ref),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Tooltip(
-                            message: 'Voice guidance coming soon',
-                            child: const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: Icon(
-                                Icons.mic,
-                                color: Colors.white70,
-                                size: 22,
-                              ),
-                            ),
-                          ),
-                          Semantics(
-                            label: 'Show directions',
-                            button: true,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(20),
-                                onTap: () =>
-                                    RouteItinerarySheet.show(context),
-                                child: const Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: Icon(
-                                    Icons.list,
+                            SizedBox(
+                              width: 90,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    maneuverIcon(
+                                        step.maneuverType, step.modifier),
                                     color: Colors.white,
-                                    size: 22,
+                                    size: 55,
                                   ),
-                                ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'In ${formatStepDistance(toManeuver)}',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    step.instruction,
+                                    maxLines: _expanded ? 4 : 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.bold,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  if (step.ref.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: _ShieldRow(ref: step.ref),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Tooltip(
+                          message: 'Voice guidance coming soon',
+                          child: const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Icon(
+                              Icons.mic,
+                              color: Colors.white70,
+                              size: 22,
+                            ),
                           ),
-                          Semantics(
-                            label: 'End navigation',
-                            button: true,
+                        ),
+                        Semantics(
+                          label: 'Show directions',
+                          button: true,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(20),
-                              onTap: () => exitNavigation(ref),
+                              onTap: () =>
+                                  RouteItinerarySheet.show(context),
                               child: const Padding(
                                 padding: EdgeInsets.all(12),
                                 child: Icon(
-                                  Icons.close,
+                                  Icons.list,
                                   color: Colors.white,
                                   size: 22,
                                 ),
                               ),
                             ),
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  if (step.lanes.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: _LaneStrip(lanes: step.lanes),
-                    ),
-                  // Collapsed Then-strip: the single step after the current
-                  // one (Maps `Then` sub-card). Hidden once expanded (the
-                  // preview below lists it) and on the final step.
-                  if (nextStep != null && !_expanded)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Row(
-                        children: [
-                          Icon(
-                            maneuverIcon(
-                                nextStep.maneuverType, nextStep.modifier),
-                            color: Colors.white.withAlpha(230),
-                            size: 22,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'Then ${nextStep.instruction}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withAlpha(230),
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            formatStepDistance(nextStep.distanceM),
-                            style: TextStyle(
-                              color: Colors.white.withAlpha(230),
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (_expanded)
-                    for (final next in upcoming)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Row(
-                          children: [
-                            Icon(
-                              maneuverIcon(
-                                  next.maneuverType, next.modifier),
-                              color: Colors.white.withAlpha(200),
-                              size: 22,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                next.instruction,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.white.withAlpha(200),
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              formatStepDistance(next.distanceM),
-                              style: TextStyle(
-                                color: Colors.white.withAlpha(200),
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
                         ),
-                      ),
-                  if (route.steps.length > 1)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        for (var i = 0;
-                            i < route.steps.length.clamp(0, 20);
-                            i++)
-                          Container(
-                            width: 6,
-                            height: 6,
-                            margin: const EdgeInsets.symmetric(
-                                horizontal: 2, vertical: 4),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: i == current
-                                  ? Colors.white
-                                  : Colors.white.withAlpha(100),
+                        Semantics(
+                          label: 'End navigation',
+                          button: true,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () => exitNavigation(ref),
+                            child: const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Icon(
+                                Icons.close,
+                                color: Colors.white,
+                                size: 22,
+                              ),
                             ),
                           ),
+                        ),
                       ],
                     ),
-                ],
-              ),
+                  ],
+                ),
+                // Lower display rows stay tappable (as before) but live in
+                // their own detector, still outside the icon column.
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: onBannerTap,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (step.lanes.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: _LaneStrip(lanes: step.lanes),
+                        ),
+                      // Collapsed Then-strip: the single step after the current
+                      // one (Maps `Then` sub-card). Hidden once expanded (the
+                      // preview below lists it) and on the final step.
+                      if (nextStep != null && !_expanded)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                maneuverIcon(
+                                    nextStep.maneuverType, nextStep.modifier),
+                                color: Colors.white.withAlpha(230),
+                                size: 22,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  'Then ${nextStep.instruction}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withAlpha(230),
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                formatStepDistance(nextStep.distanceM),
+                                style: TextStyle(
+                                  color: Colors.white.withAlpha(230),
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (_expanded)
+                        for (final next in upcoming)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  maneuverIcon(
+                                      next.maneuverType, next.modifier),
+                                  color: Colors.white.withAlpha(200),
+                                  size: 22,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    next.instruction,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withAlpha(200),
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  formatStepDistance(next.distanceM),
+                                  style: TextStyle(
+                                    color: Colors.white.withAlpha(200),
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      if (route.steps.length > 1)
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            for (var i = 0;
+                                i < route.steps.length.clamp(0, 20);
+                                i++)
+                              Container(
+                                width: 6,
+                                height: 6,
+                                margin: const EdgeInsets.symmetric(
+                                    horizontal: 2, vertical: 4),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: i == current
+                                      ? Colors.white
+                                      : Colors.white.withAlpha(100),
+                                ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ),
