@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:navora/features/home/map/map_tiles.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/map_fabs.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
@@ -270,6 +271,12 @@ class TripVibeSheet extends ConsumerWidget {
                 if (routeRequested) ...[
                   const _RouteSection(),
                   const Divider(height: 24),
+                ],
+                // Google Maps: while guiding, the ops menu (media, report,
+                // share, search, directions, toggles, avatar) sits below
+                // the route card — explore UI stays hidden until End/Clear.
+                if (navigating) ...[
+                  const _NavOpsMenu(),
                 ],
                 // Google Maps: guiding hides vibe summary + trip list — the
                 // sheet is route-only until End/Clear restores explore UI.
@@ -807,6 +814,9 @@ class _RouteSection extends ConsumerWidget {
                   child: Semantics(
                     label: 'Add stops',
                     button: true,
+                    // Disabled stub: readers hear a dimmed control, never
+                    // an actionable button (Task 1 deferred minor).
+                    enabled: false,
                     child: IconButton(
                       icon: const Icon(Icons.add_location_alt_outlined),
                       constraints: const BoxConstraints(
@@ -938,6 +948,171 @@ class _RouteSection extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Nav-mode ops menu: Maps bottom-sheet rows while guiding.
+///
+/// Rendered ONLY while [navigatingProvider] is true (the caller gates it).
+/// Plain rows inside the sheet's scroll view — no nested scrollables to
+/// trap gestures. Maps order: media stub, report, share, search,
+/// directions, traffic toggle, satellite toggle, driving avatar.
+/// Every row is 48dp with explicit Semantics. Traffic stays a pure state
+/// flag (OSRM has no congestion data — Global Constraint); satellite
+/// writes the real [mapStyleProvider]; avatar cycles arrow/car.
+class _NavOpsMenu extends ConsumerWidget {
+  const _NavOpsMenu();
+
+  /// Shares an OSM link to the destination plus the live-trip id via the
+  /// existing [Share.share] path. Never throws (no share target in tests).
+  Future<void> _shareTripProgress(WidgetRef ref) async {
+    final dest = ref.read(routeDestinationProvider);
+    final tripId = ref.read(selectedTripIdProvider);
+    final link = dest == null
+        ? 'https://www.openstreetmap.org/'
+            '#map=14/$defaultMapCenterLat/$defaultMapCenterLng'
+        : 'https://www.openstreetmap.org/'
+            '?mlat=${dest.latitude}&mlon=${dest.longitude}'
+            '#map=15/${dest.latitude}/${dest.longitude}';
+    try {
+      await Share.share(
+        'Follow my Navora trip'
+        '${tripId == null ? '' : ' ($tripId)'}:\n$link',
+      );
+    } catch (_) {
+      // No share target: stay on the map, never crash.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final traffic = ref.watch(showTrafficProvider);
+    final satellite = ref.watch(mapStyleProvider) == MapStyle.satellite;
+    final avatar = ref.watch(drivingAvatarProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _opsRow(
+          label: 'Music',
+          icon: Icons.music_note,
+          onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Music coming soon')),
+          ),
+        ),
+        _opsRow(
+          label: 'Add a report',
+          icon: Icons.add_circle_outline,
+          // Task 3 entry point — reuse it, never a second report sheet.
+          onTap: () => ReportSheet.show(context),
+        ),
+        _opsRow(
+          label: 'Share trip progress',
+          icon: Icons.share_outlined,
+          onTap: () => _shareTripProgress(ref),
+        ),
+        // Corridor search lands later: until then a stub tooltip plus a
+        // focus request so the search field is ready for typed queries.
+        Tooltip(
+          message: 'Search along route coming soon',
+          child: _opsRow(
+            label: 'Search along route',
+            icon: Icons.search,
+            onTap: () {
+              ref.read(searchFieldFocusNonceProvider.notifier).state++;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Search along route coming soon'),
+                ),
+              );
+            },
+          ),
+        ),
+        _opsRow(
+          label: 'Directions',
+          icon: Icons.directions,
+          // Task 2 itinerary — same entry as the banner list icon.
+          onTap: () => RouteItinerarySheet.show(context),
+        ),
+        _opsToggle(
+          label: 'Show traffic on map',
+          value: traffic,
+          onChanged: (v) {
+            ref.read(showTrafficProvider.notifier).state = v;
+            if (v && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Traffic overlay coming soon'),
+                ),
+              );
+            }
+          },
+        ),
+        _opsToggle(
+          label: 'Show satellite map',
+          value: satellite,
+          onChanged: (v) {
+            ref.read(mapStyleProvider.notifier).state =
+                v ? MapStyle.satellite : MapStyle.standard;
+          },
+        ),
+        _opsRow(
+          label: 'Driving avatar',
+          icon: Icons.navigation,
+          trailing: avatar == DrivingAvatar.car ? 'Car' : 'Arrow',
+          onTap: () => ref
+              .read(drivingAvatarProvider.notifier)
+              .state = avatar == DrivingAvatar.car
+                  ? DrivingAvatar.arrow
+                  : DrivingAvatar.car,
+        ),
+      ],
+    );
+  }
+}
+
+/// One 48dp ops row with button semantics. [trailing] shows the current
+/// value for cycling rows (avatar).
+Widget _opsRow({
+  required String label,
+  required IconData icon,
+  required VoidCallback onTap,
+  String? trailing,
+}) {
+  return Semantics(
+    label: label,
+    button: true,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(label),
+        trailing: trailing == null ? null : Text(trailing),
+        onTap: onTap,
+      ),
+    ),
+  );
+}
+
+/// One 48dp toggle row. The [Switch] is semantics-transparent so the row
+/// exposes a single merged `label` node; tapping the row or the switch
+/// flips the value.
+Widget _opsToggle({
+  required String label,
+  required bool value,
+  required ValueChanged<bool> onChanged,
+}) {
+  return Semantics(
+    label: label,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: ListTile(
+        title: Text(label),
+        trailing: ExcludeSemantics(
+          child: Switch(value: value, onChanged: onChanged),
+        ),
+        onTap: () => onChanged(!value),
+      ),
+    ),
+  );
 }
 
 /// Full turn-by-turn itinerary (Maps Directions list).

@@ -148,3 +148,23 @@ List<Trip> filterTripsByQuery(List<Trip> trips, String query) {
       )
       .toList();
 }
+
+/// Traffic-overlay flag for the nav ops menu. Pure state only: OSRM
+/// exposes no congestion data, so nothing here may paint fake traffic
+/// colors on the route (Global Constraint). ON shows a
+/// `Traffic overlay coming soon` SnackBar.
+final showTrafficProvider = StateProvider<bool>((ref) => false);
+
+/// Driving-avatar choice for the own-position chevron.
+enum DrivingAvatar { arrow, car }
+
+/// Active driving avatar. `car` swaps the blue nav arrow for a red-car
+/// runtime image in [ConvoyMap] (tint/larger via the runtime-image path;
+/// full 3D models out of scope). Defaults to the Maps arrow.
+final drivingAvatarProvider =
+    StateProvider<DrivingAvatar>((ref) => DrivingAvatar.arrow);
+
+/// Focus-request nonce for the search field. The nav ops `Search along
+/// route` row increments this; [MapsSearchBar] listens and pulls focus.
+/// A nonce (not a bool) so repeat taps re-fire while already focused.
+final searchFieldFocusNonceProvider = StateProvider<int>((ref) => 0);
