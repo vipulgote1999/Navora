@@ -1000,7 +1000,7 @@ class RouteItinerarySheet extends ConsumerWidget {
   }
 }
 
-  /// Per-member remaining chips for the demo convoy (`Abhi · 2.1 km · 4 min`).
+/// Per-member remaining chips for the demo convoy (`Abhi · 2.1 km · 4 min`).
 ///
 /// Shown only while a demo runs with live pacer data; hidden for empty
 /// or stale data. Remaining distance comes from route progress

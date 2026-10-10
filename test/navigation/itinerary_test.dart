@@ -92,6 +92,38 @@ void main() {
     expect(find.textContaining('Then'), findsNothing);
   });
 
+  testWidgets('opening directions preserves the collapsed banner', (t) async {
+    await t.pumpWidget(kBannerHarness);
+    await settleBanner(t);
+    expect(find.textContaining('Then'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('Show directions'));
+    await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('Route directions'), findsOneWidget);
+    // Dismiss the sheet without touching the banner.
+    Navigator.of(t.element(find.bySemanticsLabel('Route directions'))).pop();
+    await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('Route directions'), findsNothing);
+    // Still collapsed: Then-strip visible, expanded preview rows absent.
+    expect(find.textContaining('Then'), findsOneWidget);
+    expect(find.text('Arrive at destination'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('tapping the banner body toggles the expanded preview',
+      (t) async {
+    await t.pumpWidget(kBannerHarness);
+    await settleBanner(t);
+    await t.tap(find.text('Head north'));
+    await t.pump();
+    expect(find.textContaining('Then'), findsNothing);
+    expect(find.text('Arrive at destination'), findsOneWidget);
+    await t.tap(find.text('Head north'));
+    await t.pump();
+    expect(find.textContaining('Then'), findsOneWidget);
+    expect(find.text('Arrive at destination'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('directions button opens the full itinerary', (t) async {
     await t.pumpWidget(kBannerHarness);
     await settleBanner(t);
