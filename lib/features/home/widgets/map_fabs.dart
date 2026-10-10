@@ -246,6 +246,13 @@ class MapFabs extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         _control(
+          label: 'Report',
+          icon: Icons.add_circle_outline,
+          heroTag: 'report',
+          onPressed: () => ReportSheet.show(context),
+        ),
+        const SizedBox(height: 12),
+        _control(
           label: muted ? 'Unmute voice' : 'Mute voice',
           icon: muted ? Icons.volume_off : Icons.volume_up,
           heroTag: 'sound-toggle',
@@ -272,10 +279,73 @@ class MapFabs extends ConsumerWidget {
   }
 }
 
+/// Road-report stub sheet for the drive stack (Maps `Add a report`).
+///
+/// Stable entry point for Task 4 (which wires the `Add a report` menu row
+/// to this sheet — reuse it, don't build a second sheet):
+///
+/// ```dart
+/// ReportSheet.show(context);
+/// ```
+///
+/// Rows (Crash / Hazard / Traffic) write a debug log and confirm with a
+/// SnackBar `Report noted — coming soon`. Full reporting lands later.
+class ReportSheet extends StatelessWidget {
+  const ReportSheet({super.key});
+
+  /// Opens the report stub in a modal bottom sheet. Never throws.
+  static Future<void> show(BuildContext context) {
+    try {
+      return showModalBottomSheet<void>(
+        context: context,
+        builder: (_) => const ReportSheet(),
+      );
+    } catch (_) {
+      return Future.value();
+    }
+  }
+
+  void _report(BuildContext context, String kind) {
+    debugPrint('report: $kind');
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Report noted — coming soon')),
+    );
+  }
+
+  Widget _row(BuildContext context, {required String kind, required IconData icon}) {
+    return Semantics(
+      label: 'Report $kind',
+      button: true,
+      child: ListTile(
+        minVerticalPadding: 12,
+        leading: Icon(icon),
+        title: Text(kind),
+        onTap: () => _report(context, kind),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _row(context, kind: 'Crash', icon: Icons.car_crash_outlined),
+          _row(context, kind: 'Hazard', icon: Icons.warning_amber_outlined),
+          _row(context, kind: 'Traffic', icon: Icons.traffic_outlined),
+        ],
+      ),
+    );
+  }
+}
+
 /// GPS speed pill for drive mode (bottom-start, Maps position).
 ///
-/// Visible only while guiding with a known speed. One Text widget so
-/// readers and tests see `42 km/h` verbatim.
+/// Always on while guiding: null/unknown speed renders `0 km/h` (Maps
+/// standstill behavior). Hidden only when not navigating. One Text widget
+/// so readers and tests see `42 km/h` verbatim.
 class NavSpeedPill extends ConsumerWidget {
   const NavSpeedPill({super.key});
 
@@ -283,8 +353,11 @@ class NavSpeedPill extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final navigating = ref.watch(navigatingProvider);
     final speed = ref.watch(mySpeedMpsProvider);
-    if (!navigating || speed == null) return const SizedBox.shrink();
-    final kmh = (speed * 3.6).round();
+    // Google Maps: the speed circle stays on for the whole drive, showing
+    // `0 km/h` at standstill (evidence maps-active3.png) — it hides only
+    // when not navigating (explore behavior unchanged).
+    if (!navigating) return const SizedBox.shrink();
+    final kmh = speed == null ? 0 : (speed * 3.6).round();
     return Semantics(
       label: 'Current speed $kmh kilometres per hour',
       excludeSemantics: true,
