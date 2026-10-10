@@ -64,6 +64,7 @@ class FakeRoutingRepository extends RoutingRepository {
     required LatLng origin,
     required LatLng destination,
     String profile = 'driving',
+    List<LatLng> waypoints = const [],
     http.Client? client,
   }) async {
     calls++;
@@ -90,7 +91,16 @@ Future<void> pumpSheet(
   await t.pumpWidget(
     ProviderScope(
       // ignore: argument_type_not_assignable
-      overrides: [...overrides],
+      overrides: [
+        // Hermetic per-mode ETAs: the sheet's mode tabs fetch drive/bike/
+        // foot in parallel — serve canned empties (bare tab names) so
+        // widget tests never hit the network and repo-call counts keep
+        // their exact pre-Task-5 semantics. Callers can append their own
+        // modeEtasProvider override to supersede this (last wins).
+        modeEtasProvider.overrideWith(
+            (ref) => Future.value(const <RouteMode, TripRoute?>{})),
+        ...overrides,
+      ],
       child: MaterialApp(
         home: Scaffold(
           body: TripVibeSheet(
@@ -219,6 +229,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Retry'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('Retry'), 200);
       await t.tap(find.text('Retry'));
       await t.pump();
       expect(t.takeException(), isNull);
@@ -238,6 +249,7 @@ void main() {
         findsOneWidget,
       );
       expect(fake.calls, 1);
+      await t.scrollUntilVisible(find.text('Retry'), 200);
       await t.tap(find.text('Retry'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 100));
@@ -278,6 +290,7 @@ void main() {
       expect(live, isNotNull);
       expect(live!.map((p) => p.uid), containsAll(['abhi', 'bapu']));
       // End exits cleanly with no residue.
+      await t.scrollUntilVisible(find.text('End'), 100);
       await t.tap(find.text('End'));
       await t.pump();
       closeLiveListen();
@@ -353,6 +366,10 @@ void main() {
       ]);
       final container =
           ProviderScope.containerOf(t.element(find.byType(TripVibeSheet)));
+      await t.scrollUntilVisible(
+        find.bySemanticsLabel('Simulate drive'),
+        100,
+      );
       await t.tap(find.bySemanticsLabel('Simulate drive'));
       await t.pump();
       await t.pump(const Duration(seconds: 3));
@@ -362,6 +379,10 @@ void main() {
         const Distance().as(
             LengthUnit.Meter, const LatLng(18.6545, 73.9412), moved!),
         greaterThan(5),
+      );
+      await t.scrollUntilVisible(
+        find.bySemanticsLabel('Stop simulation'),
+        100,
       );
       await t.tap(find.bySemanticsLabel('Stop simulation'));
       await t.pump();

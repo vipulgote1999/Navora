@@ -56,6 +56,17 @@ class _SimRepo extends RoutingRepository {
     required LatLng origin,
     required LatLng destination,
     String profile = 'driving',
+    List<LatLng> waypoints = const [],
+    http.Client? client,
+  }) async =>
+      [route];
+
+  @override
+  Future<List<TripRoute>> fetchRoutesForMode({
+    required LatLng origin,
+    required LatLng destination,
+    required RouteMode mode,
+    List<LatLng> waypoints = const [],
     http.Client? client,
   }) async =>
       [route];

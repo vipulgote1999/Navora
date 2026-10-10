@@ -48,7 +48,52 @@ final routeNoticeProvider = StateProvider<String?>((ref) => null);
 /// any new destination re-arms automatically.
 final arrivalAskedForProvider = StateProvider<LatLng?>((ref) => null);
 
-/// All routes for [routeOriginProvider] → [routeDestinationProvider],
+/// Active travel mode for the route card tabs (Task 5). Drive/bike/foot
+/// only — transit is out of scope (no free GTFS wiring).
+final routeModeProvider = StateProvider<RouteMode>((ref) => RouteMode.drive);
+
+/// Honest route prefs (Task 5): the OSRM car profile cannot enforce
+/// avoid-tolls/avoid-highways, so when true NO `exclude=motorway` is sent —
+/// the sheet shows a `Filtered locally — coming soon` note instead of
+/// silently claiming filtered routing. Default false.
+final avoidTollsProvider = StateProvider<bool>((ref) => false);
+final avoidHighwaysProvider = StateProvider<bool>((ref) => false);
+
+/// Intermediate stops (Task 5, max 3), inserted between origin and
+/// destination by [RoutingRepository.fetchRoutes]. Written by the sheet's
+/// `Add stops` control from the current search focus; cleared by
+/// [setRouteEndpoints]/[clearRoute] (new endpoints invalidate old stops).
+final waypointsProvider = StateProvider<List<LatLng>>((ref) => const []);
+
+/// Maximum intermediate stops ([waypointsProvider]).
+const maxWaypoints = 3;
+
+/// Appends [stop] to [waypointsProvider] (max [maxWaypoints]; extra taps
+/// hold). Resets the selected alternate (a waypoint refetch can return
+/// fewer alternates — same reset as [setRouteEndpoints]).
+void addWaypoint(WidgetRef ref, LatLng stop) {
+  final current = ref.read(waypointsProvider);
+  if (current.length >= maxWaypoints) return;
+  ref.read(waypointsProvider.notifier).state = [...current, stop];
+  ref.read(selectedRouteIndexProvider.notifier).state = 0;
+}
+
+/// Removes the stop at [index] (clamped like [selectedRouteIndexProvider]
+/// readers: a reroute can shrink the list under a stale index). No-op
+/// when empty; resets the selected alternate. Never throws.
+void removeWaypoint(WidgetRef ref, int index) {
+  final current = ref.read(waypointsProvider);
+  if (current.isEmpty) return;
+  final clamped = index.clamp(0, current.length - 1);
+  ref.read(waypointsProvider.notifier).state = [
+    for (var i = 0; i < current.length; i++)
+      if (i != clamped) current[i],
+  ];
+  ref.read(selectedRouteIndexProvider.notifier).state = 0;
+}
+
+/// All routes for [routeOriginProvider] → [routeDestinationProvider] in
+/// the active [routeModeProvider], via [waypointsProvider] (max 3),
 /// best-first (OSRM `alternatives=true`).
 ///
 /// Empty while either endpoint is unset or the fetch fails (offline,
@@ -57,10 +102,51 @@ final routesProvider = FutureProvider<List<TripRoute>>((ref) async {
   final origin = ref.watch(routeOriginProvider);
   final destination = ref.watch(routeDestinationProvider);
   if (origin == null || destination == null) return const [];
-  return ref.watch(routingRepositoryProvider).fetchRoutes(
+  final mode = ref.watch(routeModeProvider);
+  final waypoints = ref.watch(waypointsProvider);
+  return ref.watch(routingRepositoryProvider).fetchRoutesForMode(
         origin: origin,
         destination: destination,
+        mode: mode,
+        waypoints: waypoints,
       );
+});
+
+/// Per-mode first-route ETAs for the mode tabs (Task 5, parallel fetch).
+///
+/// One entry per [RouteMode]; a null value means that mode failed — tabs
+/// fall back to the bare mode name. Empty while endpoints are unset.
+/// Never throws (each mode degrades independently).
+final modeEtasProvider =
+    FutureProvider<Map<RouteMode, TripRoute?>>((ref) async {
+  final origin = ref.watch(routeOriginProvider);
+  final destination = ref.watch(routeDestinationProvider);
+  if (origin == null || destination == null) return const {};
+  final waypoints = ref.watch(waypointsProvider);
+  final repo = ref.watch(routingRepositoryProvider);
+  try {
+    final results = await Future.wait(
+      RouteMode.values.map((mode) async {
+        try {
+          final routes = await repo.fetchRoutesForMode(
+            origin: origin,
+            destination: destination,
+            mode: mode,
+            waypoints: waypoints,
+          );
+          return routes.isEmpty ? null : routes.first;
+        } catch (_) {
+          return null;
+        }
+      }),
+    );
+    return {
+      for (var i = 0; i < RouteMode.values.length; i++)
+        RouteMode.values[i]: results[i],
+    };
+  } catch (_) {
+    return const {};
+  }
 });
 
 /// Currently selected route (see [selectedRouteIndexProvider]).
@@ -76,11 +162,13 @@ final routeProvider = FutureProvider<TripRoute?>((ref) async {
 });
 
 /// Sets both route endpoints in one call (avoids a double-fetch flash).
-/// Resets the selected alternate and any transient notice.
+/// Resets the selected alternate, any transient notice, and stale
+/// [waypointsProvider] stops (new endpoints invalidate old stops).
 void setRouteEndpoints(WidgetRef ref, LatLng? origin, LatLng? destination) {
   ref.read(routeOriginProvider.notifier).state = origin;
   ref.read(routeDestinationProvider.notifier).state = destination;
   ref.read(selectedRouteIndexProvider.notifier).state = 0;
+  ref.read(waypointsProvider.notifier).state = const [];
 }
 
 /// Swaps origin and destination (Maps swap control) and refetches.
@@ -96,6 +184,7 @@ void clearRoute(WidgetRef ref) {
   ref.read(navigatingProvider.notifier).state = false;
   ref.read(routeOriginProvider.notifier).state = null;
   ref.read(routeDestinationProvider.notifier).state = null;
+  ref.read(waypointsProvider.notifier).state = const [];
 }
 
 /// Full navigation exit: stops the mock drive, drops a running demo

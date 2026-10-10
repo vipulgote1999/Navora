@@ -12,6 +12,7 @@ import 'package:navora/features/navigation/drive_camera.dart';
 import 'package:navora/features/navigation/route_icons.dart';
 import 'package:navora/features/navigation/route_models.dart';
 import 'package:navora/features/navigation/route_providers.dart';
+import 'package:navora/features/navigation/routing_repository.dart';
 import 'package:navora/features/trips/data/demo_bhosari_route.dart';
 import 'package:navora/features/trips/data/demo_convoy_repository.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
@@ -645,6 +646,13 @@ class _RouteSection extends ConsumerWidget {
               ),
             ],
           ),
+          // Mode tabs + prefs + stops (Task 5). Transit is out of scope:
+          // drive/bike/foot only, matching OSRM capability.
+          const SizedBox(height: 8),
+          const _ModeTabs(),
+          const SizedBox(height: 8),
+          const _RoutePrefs(),
+          const _WaypointStops(),
           // Gray alternate routes as option cards (Maps route options).
           if (routes.length > 1) ...[
             const SizedBox(height: 8),
@@ -807,25 +815,46 @@ class _RouteSection extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
-                // Parked stub (mic/search-button pattern in `map_fabs.dart`):
-                // disabled control + tooltip, never a dead tap target.
-                Tooltip(
-                  message: 'Add stops coming soon',
-                  child: Semantics(
-                    label: 'Add stops',
-                    button: true,
-                    // Disabled stub: readers hear a dimmed control, never
-                    // an actionable button (Task 1 deferred minor).
-                    enabled: false,
-                    child: IconButton(
-                      icon: const Icon(Icons.add_location_alt_outlined),
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
+                // Add stops (Task 5): enabled — taps drop the current
+                // search focus as an intermediate stop (max 3, inserted
+                // between origin/destination). Disabled with a tooltip
+                // reason when there is nothing to add.
+                Builder(
+                  builder: (context) {
+                    final stops = ref.watch(waypointsProvider);
+                    final LatLng? stop = searchPlace == null
+                        ? null
+                        : LatLng(searchPlace.lat, searchPlace.lng);
+                    final canAdd =
+                        stop != null && stops.length < maxWaypoints;
+                    final reason = stops.length >= maxWaypoints
+                        ? 'Max 3 stops'
+                        : (stop == null
+                            ? 'Search a place to add it as a stop'
+                            : 'Add search result as a stop');
+                    return Tooltip(
+                      message: reason,
+                      child: Semantics(
+                        label: 'Add stops',
+                        button: true,
+                        enabled: canAdd,
+                        child: IconButton(
+                          icon:
+                              const Icon(Icons.add_location_alt_outlined),
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                          // Null-checked inline (not via `canAdd`) so
+                          // promotion is explicit at the use site.
+                          onPressed: stop == null ||
+                                  stops.length >= maxWaypoints
+                              ? null
+                              : () => addWaypoint(ref, stop),
+                        ),
                       ),
-                      onPressed: null,
-                    ),
-                  ),
+                    );
+                  },
                 ),
                 Semantics(
                   label: 'Share route',
@@ -945,6 +974,148 @@ class _RouteSection extends ConsumerWidget {
                 ),
               ),
         ],
+      ),
+    );
+  }
+}
+
+/// Travel-mode tabs (Task 5): drive/bike/foot with per-mode ETAs from
+/// [modeEtasProvider] (parallel fetch). A mode whose fetch failed shows its
+/// bare name. Transit is out of scope (no free GTFS wiring). 48dp segments
+/// with container semantics; switching resets the selected alternate.
+class _ModeTabs extends ConsumerWidget {
+  const _ModeTabs();
+
+  String _tabLabel(String name, TripRoute? eta) {
+    if (eta == null) return name;
+    return '$name · ${(eta.durationS / 60).round()} min';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(routeModeProvider);
+    final etas =
+        ref.watch(modeEtasProvider).value ?? const <RouteMode, TripRoute?>{};
+    return Semantics(
+      label: 'Travel mode',
+      container: true,
+      child: SegmentedButton<RouteMode>(
+        style: SegmentedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+        ),
+        segments: [
+          ButtonSegment<RouteMode>(
+            value: RouteMode.drive,
+            label: Text(_tabLabel('Drive', etas[RouteMode.drive])),
+            icon: const Icon(Icons.directions_car),
+          ),
+          ButtonSegment<RouteMode>(
+            value: RouteMode.bike,
+            label: Text(_tabLabel('Bike', etas[RouteMode.bike])),
+            icon: const Icon(Icons.directions_bike),
+          ),
+          ButtonSegment<RouteMode>(
+            value: RouteMode.foot,
+            label: Text(_tabLabel('Walk', etas[RouteMode.foot])),
+            icon: const Icon(Icons.directions_walk),
+          ),
+        ],
+        selected: {mode},
+        onSelectionChanged: (selected) {
+          ref.read(routeModeProvider.notifier).state = selected.first;
+          ref.read(selectedRouteIndexProvider.notifier).state = 0;
+        },
+      ),
+    );
+  }
+}
+
+/// Honest route prefs (Task 5): toggles only. The OSRM car profile cannot
+/// enforce avoid-tolls/highways, so an active pref shows a
+/// `Filtered locally — coming soon` note — never a silent claim of
+/// filtered routing. 48dp chips with toggle semantics.
+class _RoutePrefs extends ConsumerWidget {
+  const _RoutePrefs();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final avoidTolls = ref.watch(avoidTollsProvider);
+    final avoidHighways = ref.watch(avoidHighwaysProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            Semantics(
+              label: 'Avoid tolls',
+              toggled: avoidTolls,
+              child: FilterChip(
+                label: const Text('Avoid tolls'),
+                selected: avoidTolls,
+                onSelected: (v) =>
+                    ref.read(avoidTollsProvider.notifier).state = v,
+              ),
+            ),
+            Semantics(
+              label: 'Avoid highways',
+              toggled: avoidHighways,
+              child: FilterChip(
+                label: const Text('Avoid highways'),
+                selected: avoidHighways,
+                onSelected: (v) =>
+                    ref.read(avoidHighwaysProvider.notifier).state = v,
+              ),
+            ),
+          ],
+        ),
+        if (avoidTolls || avoidHighways)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Filtered locally — coming soon'),
+          ),
+      ],
+    );
+  }
+}
+
+/// Intermediate-stop chips (Task 5, max [maxWaypoints]).
+///
+/// Zero-height while no stops. Each chip removes its stop via
+/// [removeWaypoint] (index clamped, like the selected-route readers);
+/// adding happens at the `Add stops` control in the preview action row.
+class _WaypointStops extends ConsumerWidget {
+  const _WaypointStops();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stops = ref.watch(waypointsProvider);
+    if (stops.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Semantics(
+        label: 'Route stops',
+        container: true,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var i = 0; i < stops.length; i++)
+              Semantics(
+                label: 'Remove stop ${i + 1}',
+                button: true,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Chip(
+                    label: Text('Stop ${i + 1}'),
+                    deleteIcon: const Icon(Icons.close, size: 18),
+                    onDeleted: () => removeWaypoint(ref, i),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
