@@ -84,6 +84,26 @@ class FakeRoutingRepository extends RoutingRepository {
   }
 }
 
+/// Serves [first] on the first fetch and [second] on every later fetch —
+/// drives the reroute-refresh test (old road → new road after refetch).
+class _TwoRouteFake extends FakeRoutingRepository {
+  final TripRoute second;
+
+  _TwoRouteFake(super.first, this.second);
+
+  @override
+  Future<List<TripRoute>> fetchRoutes({
+    required LatLng origin,
+    required LatLng destination,
+    String profile = 'driving',
+    List<LatLng> waypoints = const [],
+    http.Client? client,
+  }) async {
+    calls++;
+    return [calls <= 1 ? route : second];
+  }
+}
+
 Future<void> pumpSheet(
   WidgetTester t, {
   List<dynamic> overrides = const [],
@@ -501,6 +521,76 @@ void main() {
       await t.pump();
       await t.pump(const Duration(milliseconds: 100));
       expect(fake.calls, 2);
+    });
+
+    testWidgets('reroute banner names the NEW route road', (t) async {
+      const rerouted = TripRoute(
+        points: [
+          LatLng(18.70, 74.00),
+          LatLng(18.68, 73.97),
+          LatLng(18.6645, 73.9512),
+        ],
+        distanceM: 8500,
+        durationS: 900,
+        steps: [
+          RouteStep(
+            instruction: 'Head south',
+            maneuverType: 'depart',
+            modifier: 'south',
+            distanceM: 500,
+            durationS: 60,
+            location: LatLng(18.70, 74.00),
+          ),
+          RouteStep(
+            instruction: 'Turn left onto Adarsh Nagar Rd',
+            maneuverType: 'turn',
+            modifier: 'left',
+            distanceM: 7000,
+            durationS: 800,
+            location: LatLng(18.68, 73.97),
+          ),
+          RouteStep(
+            instruction: 'Arrive at destination',
+            maneuverType: 'arrive',
+            modifier: '',
+            distanceM: 0,
+            durationS: 0,
+            location: LatLng(18.6645, 73.9512),
+          ),
+        ],
+      );
+      final fake = _TwoRouteFake(sampleRoute(), rerouted);
+      await pumpSheet(t, overrides: [
+        routingRepositoryProvider.overrideWithValue(fake),
+        routeOriginProvider.overrideWith(
+            (ref) => const LatLng(18.6545, 73.9412)),
+        routeDestinationProvider.overrideWith(
+            (ref) => const LatLng(18.6645, 73.9512)),
+        navigatingProvider.overrideWith((ref) => true),
+      ]);
+      expect(find.textContaining('Fastest route now'), findsNothing);
+      final container =
+          ProviderScope.containerOf(t.element(find.byType(TripVibeSheet)));
+      // ~7km off-route: fires exactly one reroute; the refetch serves the
+      // NEW road while the banner must not keep the OLD one.
+      container.read(myPositionProvider.notifier).state =
+          const LatLng(18.70, 74.00);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(fake.calls, 2);
+      final notice = container.read(routeNoticeProvider);
+      expect(notice, startsWith('Fastest route now'));
+      expect(notice, contains('Adarsh Nagar Rd'));
+      expect(notice, isNot(contains('MG Road')));
+      expect(
+        find.text(
+          'Fastest route now via Adarsh Nagar Rd — updated for your position',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('MG Road'), findsNothing);
+      expect(t.takeException(), isNull);
     });
 
     testWidgets('swap exchanges origin and destination', (t) async {

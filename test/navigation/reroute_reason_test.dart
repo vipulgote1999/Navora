@@ -80,4 +80,13 @@ void main() {
       'Fastest route now — updated for your position',
     );
   });
+
+  test('reroute base copy is road-free', () {
+    expect(
+      rerouteBaseNotice,
+      'Fastest route now — updated for your position',
+    );
+    expect(rerouteBaseNotice, isNot(contains('via')));
+    expect(rerouteNoticeFor(kRouteWithoutRoad), rerouteBaseNotice);
+  });
 }

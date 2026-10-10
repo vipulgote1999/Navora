@@ -265,14 +265,20 @@ String routeReasonText(TripRoute route, {required bool isFastest}) {
   return 'Alternate $via';
 }
 
+/// Road-free base copy for the reroute banner.
+///
+/// Stored at reroute-fire time (the refetch hasn't landed yet); upgraded to
+/// [rerouteNoticeFor] once the fresh route resolves — never the stale road.
+const rerouteBaseNotice = 'Fastest route now — updated for your position';
+
 /// Reroute banner text, Maps-style (`Fastest route now, avoids slowdown on
 /// Adarsh Nagar Rd.`).
 ///
-/// Pure: base copy is `Fastest route now — updated for your position`; the
-/// road suffix from [routeViaName] is appended only when non-empty.
+/// Pure: base copy is [rerouteBaseNotice]; the road suffix from
+/// [routeViaName] is appended only when non-empty.
 String rerouteNoticeFor(TripRoute route) {
   final via = routeViaName(route);
-  if (via.isEmpty) return 'Fastest route now — updated for your position';
+  if (via.isEmpty) return rerouteBaseNotice;
   return 'Fastest route now $via — updated for your position';
 }
 

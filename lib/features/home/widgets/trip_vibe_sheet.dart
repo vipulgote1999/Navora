@@ -542,9 +542,23 @@ class _RouteSection extends ConsumerWidget {
         if (last != null && now.difference(last) < _rerouteThrottle) return;
         ref.read(lastRerouteAtProvider.notifier).state = now;
         ref.read(routeOriginProvider.notifier).state = next;
-        ref.read(routeNoticeProvider.notifier).state = rerouteNoticeFor(route);
+        // Road-free base copy: the refetch hasn't landed, so the old
+        // route's road must not freeze into the banner (refresh below
+        // suffixes the NEW route's road once it resolves).
+        ref.read(routeNoticeProvider.notifier).state = rerouteBaseNotice;
         ref.invalidate(routeProvider);
       }
+    });
+
+    // Reroute refresh: suffix the pending base notice with the NEW route's
+    // road. Settled-data only — reloads carry the previous (stale) value
+    // while loading. Any other notice (arrival, null) is left alone.
+    ref.listen<AsyncValue<TripRoute?>>(routeProvider, (prev, next) {
+      if (next.isLoading) return;
+      final fresh = next.value;
+      if (fresh == null) return;
+      if (ref.read(routeNoticeProvider) != rerouteBaseNotice) return;
+      ref.read(routeNoticeProvider.notifier).state = rerouteNoticeFor(fresh);
     });
 
     final route = routeAsync.value;
