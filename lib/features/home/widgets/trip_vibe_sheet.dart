@@ -542,6 +542,13 @@ class _RouteSection extends ConsumerWidget {
     final route = routeAsync.value;
     final currentStep =
         (me != null && route != null) ? nearestStepIndex(route, me) : -1;
+    // Preview header metadata (Maps order): a null toll hides the chip —
+    // OSRM exposes no toll data; Valhalla-sourced routes may fill it later.
+    final previewVia = route == null ? '' : routeViaName(route);
+    final previewToll = route == null ? null : tollTextFor(route);
+    final previewTripId = ref.watch(selectedTripIdProvider);
+    final previewSaved = previewTripId != null &&
+        ref.watch(savedTripIdsProvider).contains(previewTripId);
 
     return Semantics(
       label: 'Route details',
@@ -746,20 +753,121 @@ class _RouteSection extends ConsumerWidget {
               const _PacerChips(),
           ] else if (route != null) ...[
             const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(48, 52),
-                ),
-                onPressed: () {
-                  ref.read(routeNoticeProvider.notifier).state = null;
-                  ref.read(navigatingProvider.notifier).state = true;
-                  ref.read(mapFollowModeProvider.notifier).state =
-                      FollowMode.me;
-                },
-                child: const Text('Start'),
+            // Maps preview order: green time → reason → meta → action row.
+            Text(
+              formatLongDuration(route.durationS),
+              style: TextStyle(
+                color: Colors.green.shade800,
+                fontSize: 28,
+                fontWeight: FontWeight.w500,
+                height: 1.1,
               ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              routeReasonText(route, isFastest: selectedIndex == 0),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${(route.distanceM / 1000).toStringAsFixed(1)} km · ${formatArrivalTime(route.durationS)}',
+              style: TextStyle(
+                color: Colors.grey.shade700,
+                fontSize: 16,
+              ),
+            ),
+            if (previewVia.isNotEmpty)
+              Text(
+                previewVia,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            if (previewToll != null) Chip(label: Text(previewToll)),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(48, 52),
+                    ),
+                    onPressed: () {
+                      ref.read(routeNoticeProvider.notifier).state = null;
+                      ref.read(navigatingProvider.notifier).state = true;
+                      ref.read(mapFollowModeProvider.notifier).state =
+                          FollowMode.me;
+                    },
+                    child: const Text('Start'),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                // Parked stub (mic/search-button pattern in `map_fabs.dart`):
+                // disabled control + tooltip, never a dead tap target.
+                Tooltip(
+                  message: 'Add stops coming soon',
+                  child: Semantics(
+                    label: 'Add stops',
+                    button: true,
+                    child: IconButton(
+                      icon: const Icon(Icons.add_location_alt_outlined),
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      onPressed: null,
+                    ),
+                  ),
+                ),
+                Semantics(
+                  label: 'Share route',
+                  button: true,
+                  child: IconButton(
+                    icon: const Icon(Icons.share_outlined),
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    tooltip: 'Share route',
+                    onPressed: destination == null
+                        ? null
+                        : () async {
+                            try {
+                              final label = _destinationLabel(
+                                destination,
+                                searchPlace,
+                              );
+                              await Share.share(
+                                '$label\n'
+                                'https://www.openstreetmap.org/'
+                                '?mlat=${destination.latitude}'
+                                '&mlon=${destination.longitude}'
+                                '#map=15/${destination.latitude}/${destination.longitude}',
+                              );
+                            } catch (_) {
+                              // No share target: stay on the map.
+                            }
+                          },
+                  ),
+                ),
+                Semantics(
+                  label: previewSaved ? 'Unsave trip' : 'Save trip',
+                  button: true,
+                  child: IconButton(
+                    icon: Icon(previewSaved
+                        ? Icons.bookmark
+                        : Icons.bookmark_border),
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    tooltip: previewSaved ? 'Unsave trip' : 'Save trip',
+                    onPressed: previewTripId == null
+                        ? null
+                        : () async {
+                            await toggleSavedTrip(ref, previewTripId);
+                          },
+                  ),
+                ),
+              ],
             ),
           ],
           if (notice != null) ...[

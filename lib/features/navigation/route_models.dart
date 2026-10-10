@@ -253,6 +253,26 @@ String _stepRoadName(RouteStep step) {
   return '';
 }
 
+/// Maps-style reason line for a route option card.
+///
+/// Pure: the fastest route (OSRM best-first, index 0) reads
+/// `Fastest route now`; alternates read `Alternate via <road>` from
+/// [routeViaName], or `Alternate route` when no step names a road.
+String routeReasonText(TripRoute route, {required bool isFastest}) {
+  if (isFastest) return 'Fastest route now';
+  final via = routeViaName(route);
+  if (via.isEmpty) return 'Alternate route';
+  return 'Alternate $via';
+}
+
+/// Toll summary for a route option card, e.g. `Toll · ₹42`.
+///
+/// Pure: always null for OSRM routes — OSRM exposes no toll data, so
+/// callers hide the toll chip on null. Valhalla-sourced routes may return
+/// non-null later; kept as a function (not a constant) so that switch
+/// needs no call-site changes.
+String? tollTextFor(TripRoute route) => null;
+
 /// Parses turn lanes from an OSRM step's `intersections` list.
 ///
 /// Only the first intersection (the maneuver location) carries lanes for

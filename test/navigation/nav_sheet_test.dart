@@ -182,6 +182,12 @@ void main() {
       ]);
       final container =
           ProviderScope.containerOf(t.element(find.byType(TripVibeSheet)));
+      // The Maps preview header sits above Start: scroll it into view
+      // before tapping (peek-height sheet clips it in the test viewport).
+      await t.scrollUntilVisible(
+        find.widgetWithText(FilledButton, 'Start'),
+        100,
+      );
       await t.tap(find.text('Start'));
       await t.pump();
       expect(container.read(navigatingProvider), isTrue);
@@ -190,6 +196,8 @@ void main() {
       expect(find.text('5 min'), findsOneWidget);
       expect(find.textContaining('2.3 km ·'), findsOneWidget);
       expect(find.text('End'), findsOneWidget);
+      // The sheet kept the pre-Start scroll offset: bring End into view.
+      await t.scrollUntilVisible(find.text('End'), -100);
       await t.tap(find.text('End'));
       await t.pump();
       expect(container.read(navigatingProvider), isFalse);
@@ -536,15 +544,15 @@ void main() {
         routeDestinationProvider.overrideWith(
             (ref) => const LatLng(18.6645, 73.9512)),
       ]);
-      expect(find.textContaining('via MG Road'), findsOneWidget);
-      expect(find.textContaining('via Nagar Road'), findsOneWidget);
+      // Route-option chips keep their via labels; the preview header
+      // below repeats the selected route's via name (Maps header).
+      final chips = find.byType(ChoiceChip);
+      expect(chips, findsNWidgets(2));
+      expect(find.text('via MG Road'), findsOneWidget);
       final container =
           ProviderScope.containerOf(t.element(find.byType(TripVibeSheet)));
-      await t.scrollUntilVisible(
-        find.textContaining('via Nagar Road'),
-        100,
-      );
-      await t.tap(find.textContaining('via Nagar Road'));
+      await t.scrollUntilVisible(chips.at(1), 100);
+      await t.tap(chips.at(1));
       await t.pump();
       await t.pump(const Duration(milliseconds: 50));
       expect(container.read(selectedRouteIndexProvider), 1);
