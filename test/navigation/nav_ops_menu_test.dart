@@ -87,6 +87,23 @@ Future<void> reveal(WidgetTester t, Finder finder) async {
   await t.scrollUntilVisible(finder, 200);
 }
 
+/// True when any semantics node under [finder] reports [want] for the
+/// toggled flag. Toggle rows expose state via the wrapper `Semantics`
+/// (`toggled:`), which merges with the row's label node.
+bool semanticsToggledIs(
+  WidgetTester t,
+  Finder finder,
+  Tristate want,
+) {
+  for (final el in finder.evaluate()) {
+    final box = (el as RenderObjectElement).renderObject as RenderBox;
+    final toggled =
+        box.debugSemantics?.getSemanticsData().flagsCollection.isToggled;
+    if (toggled == want) return true;
+  }
+  return false;
+}
+
 void main() {
   test('traffic toggle defaults off', () {
     final c = ProviderContainer();
@@ -194,10 +211,13 @@ void main() {
       await t.pumpWidget(kNavSheetHarness);
       await settleOps(t);
       for (final label in [
+        'Music',
         'Add a report',
         'Share trip progress',
         'Search along route',
         'Directions',
+        'Show traffic on map',
+        'Show satellite map',
         'Driving avatar',
       ]) {
         // RegExp: the row label merges with its title text; ListTile also
@@ -211,6 +231,48 @@ void main() {
           expect(box.size.width, greaterThanOrEqualTo(48), reason: label);
         }
       }
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('toggle rows expose on/off state to assistive tech',
+        (t) async {
+      await t.pumpWidget(kNavSheetHarness);
+      await settleOps(t);
+      for (final label in ['Show traffic on map', 'Show satellite map']) {
+        await reveal(t, find.text(label));
+        expect(
+          semanticsToggledIs(
+            t,
+            find.bySemanticsLabel(RegExp(label)),
+            Tristate.isFalse,
+          ),
+          isTrue,
+          reason: '$label should report toggled-off by default',
+        );
+      }
+      await t.tap(find.text('Show traffic on map'));
+      await t.pump();
+      expect(
+        semanticsToggledIs(
+          t,
+          find.bySemanticsLabel(RegExp('Show traffic on map')),
+          Tristate.isTrue,
+        ),
+        isTrue,
+        reason: 'traffic should report toggled-on after tap',
+      );
+      await t.tap(find.text('Show satellite map'));
+      await t.pump();
+      expect(
+        semanticsToggledIs(
+          t,
+          find.bySemanticsLabel(RegExp('Show satellite map')),
+          Tristate.isTrue,
+        ),
+        isTrue,
+        reason: 'satellite should report toggled-on after tap',
+      );
+      await t.pump(const Duration(seconds: 5));
       expect(t.takeException(), isNull);
     });
 

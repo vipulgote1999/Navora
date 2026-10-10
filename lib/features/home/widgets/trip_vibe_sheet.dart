@@ -1093,8 +1093,9 @@ Widget _opsRow({
 }
 
 /// One 48dp toggle row. The [Switch] is semantics-transparent so the row
-/// exposes a single merged `label` node; tapping the row or the switch
-/// flips the value.
+/// exposes a single merged `label` node; `toggled` carries the on/off
+/// state to assistive tech (the excluded Switch contributes none).
+/// Tapping the row or the switch flips the value.
 Widget _opsToggle({
   required String label,
   required bool value,
@@ -1102,6 +1103,7 @@ Widget _opsToggle({
 }) {
   return Semantics(
     label: label,
+    toggled: value,
     child: ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: ListTile(
