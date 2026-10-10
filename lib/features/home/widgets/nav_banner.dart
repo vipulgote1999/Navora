@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
+import 'package:navora/features/home/widgets/trip_vibe_sheet.dart';
 import 'package:navora/features/navigation/route_icons.dart';
 import 'package:navora/features/navigation/route_models.dart';
 import 'package:navora/features/navigation/route_providers.dart';
@@ -36,6 +37,8 @@ class _NavHeaderBannerState extends ConsumerState<NavHeaderBanner> {
     final index = nearestStepIndex(route, me);
     final current = index.clamp(0, route.steps.length - 1);
     final step = route.steps[current];
+    final nextStep =
+        current + 1 < route.steps.length ? route.steps[current + 1] : null;
     final toManeuver = const Distance().as(LengthUnit.Meter, me, step.location);
     final upcoming = route.steps
         .skip(current + 1)
@@ -129,6 +132,29 @@ class _NavHeaderBannerState extends ConsumerState<NavHeaderBanner> {
                             ),
                           ),
                           Semantics(
+                            label: 'Show directions',
+                            button: true,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(20),
+                                onTap: () =>
+                                    RouteItinerarySheet.show(context),
+                                child: const Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: Icon(
+                                    Icons.list,
+                                    color: Colors.white,
+                                    size: 22,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Semantics(
                             label: 'End navigation',
                             button: true,
                             child: InkWell(
@@ -152,6 +178,42 @@ class _NavHeaderBannerState extends ConsumerState<NavHeaderBanner> {
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: _LaneStrip(lanes: step.lanes),
+                    ),
+                  // Collapsed Then-strip: the single step after the current
+                  // one (Maps `Then` sub-card). Hidden once expanded (the
+                  // preview below lists it) and on the final step.
+                  if (nextStep != null && !_expanded)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          Icon(
+                            maneuverIcon(
+                                nextStep.maneuverType, nextStep.modifier),
+                            color: Colors.white.withAlpha(230),
+                            size: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Then ${nextStep.instruction}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withAlpha(230),
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            formatStepDistance(nextStep.distanceM),
+                            style: TextStyle(
+                              color: Colors.white.withAlpha(230),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   if (_expanded)
                     for (final next in upcoming)
