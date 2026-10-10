@@ -317,11 +317,16 @@ class ReportSheet extends StatelessWidget {
     return Semantics(
       label: 'Report $kind',
       button: true,
-      child: ListTile(
-        minVerticalPadding: 12,
-        leading: Icon(icon),
-        title: Text(kind),
-        onTap: () => _report(context, kind),
+      // Explicit 48dp floor — ListTile's default height alone is not a
+      // guaranteed minimum hit box.
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: ListTile(
+          minVerticalPadding: 12,
+          leading: Icon(icon),
+          title: Text(kind),
+          onTap: () => _report(context, kind),
+        ),
       ),
     );
   }

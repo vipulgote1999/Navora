@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/nav_banner.dart';
-import 'package:navora/features/home/widgets/trip_vibe_sheet.dart';
+import 'package:navora/features/home/widgets/route_itinerary_sheet.dart';
 import 'package:navora/features/navigation/route_models.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 

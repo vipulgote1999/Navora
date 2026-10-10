@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/map_fabs.dart';
+import 'package:navora/features/home/widgets/route_itinerary_sheet.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/navigation/drive_camera.dart';
 import 'package:navora/features/navigation/route_icons.dart';
@@ -552,13 +553,15 @@ class _RouteSection extends ConsumerWidget {
 
     // Reroute refresh: suffix the pending base notice with the NEW route's
     // road. Settled-data only — reloads carry the previous (stale) value
-    // while loading. Any other notice (arrival, null) is left alone.
+    // while loading. Any other notice (arrival, null) is left alone. When
+    // the post-reroute refetch resolves empty (offline), the optimistic
+    // base notice is cleared — never a banner with no route behind it.
     ref.listen<AsyncValue<TripRoute?>>(routeProvider, (prev, next) {
       if (next.isLoading) return;
-      final fresh = next.value;
-      if (fresh == null) return;
       if (ref.read(routeNoticeProvider) != rerouteBaseNotice) return;
-      ref.read(routeNoticeProvider.notifier).state = rerouteNoticeFor(fresh);
+      final fresh = next.value;
+      ref.read(routeNoticeProvider.notifier).state =
+          fresh == null ? null : rerouteNoticeFor(fresh);
     });
 
     final route = routeAsync.value;
@@ -1002,7 +1005,9 @@ class _ModeTabs extends ConsumerWidget {
 
   String _tabLabel(String name, TripRoute? eta) {
     if (eta == null) return name;
-    return '$name · ${(eta.durationS / 60).round()} min';
+    // Shared ETA math (formatLongDuration family) — never separate math,
+    // so tab ETAs match the preview header and footer.
+    return '$name · ${formatLongDuration(eta.durationS)}';
   }
 
   @override
@@ -1096,9 +1101,11 @@ class _RoutePrefs extends ConsumerWidget {
 
 /// Intermediate-stop chips (Task 5, max [maxWaypoints]).
 ///
-/// Zero-height while no stops. Each chip removes its stop via
-/// [removeWaypoint] (index clamped, like the selected-route readers);
-/// adding happens at the `Add stops` control in the preview action row.
+/// Zero-height while no stops. Each stop is a label chip plus an explicit
+/// 48dp [IconButton] remove target ([removeWaypoint] clamps the index like
+/// the selected-route readers); adding happens at the `Add stops` control
+/// in the preview action row. A bare `Chip.deleteIcon` (18px) is NOT used
+/// — its tap target is under the 48dp minimum.
 class _WaypointStops extends ConsumerWidget {
   const _WaypointStops();
 
@@ -1119,12 +1126,25 @@ class _WaypointStops extends ConsumerWidget {
               Semantics(
                 label: 'Remove stop ${i + 1}',
                 button: true,
+                // Own boundary: without container the label merges up into
+                // the ancestor `Route stops` node (the Chip introduces a
+                // child boundary), leaving no `Remove stop N` node behind.
+                container: true,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
-                  child: Chip(
-                    label: Text('Stop ${i + 1}'),
-                    deleteIcon: const Icon(Icons.close, size: 18),
-                    onDeleted: () => removeWaypoint(ref, i),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Chip(label: Text('Stop ${i + 1}')),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
+                        onPressed: () => removeWaypoint(ref, i),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -1300,66 +1320,6 @@ Widget _opsToggle({
       ),
     ),
   );
-}
-
-/// Full turn-by-turn itinerary (Maps Directions list).
-///
-/// Pure list — no reroute logic. Open via [RouteItinerarySheet.show]; the
-/// banner's trailing list icon and the sheet's Directions row call it.
-/// Highlights the step nearest to the current fix ([nearestStepIndex]).
-class RouteItinerarySheet extends ConsumerWidget {
-  const RouteItinerarySheet({super.key});
-
-  /// Opens the itinerary as a modal bottom sheet.
-  static Future<void> show(BuildContext context) {
-    return showModalBottomSheet<void>(
-      context: context,
-      builder: (_) => const RouteItinerarySheet(),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final route = ref.watch(routeProvider).value;
-    final me = ref.watch(myPositionProvider);
-    if (route == null || route.steps.isEmpty) {
-      return const SafeArea(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text('No route available'),
-        ),
-      );
-    }
-    final current = me == null ? -1 : nearestStepIndex(route, me);
-    return Semantics(
-      label: 'Route directions',
-      container: true,
-      child: SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: route.steps.length,
-          itemBuilder: (context, i) {
-            final step = route.steps[i];
-            final isCurrent = i == current;
-            return Container(
-              color: isCurrent
-                  ? Theme.of(context).colorScheme.primaryContainer
-                  : null,
-              child: ListTile(
-                dense: true,
-                selected: isCurrent,
-                leading: Icon(
-                  maneuverIcon(step.maneuverType, step.modifier),
-                ),
-                title: Text(step.instruction),
-                subtitle: Text(formatStepDistance(step.distanceM)),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
 }
 
 /// Per-member remaining chips for the demo convoy (`Abhi · 2.1 km · 4 min`).

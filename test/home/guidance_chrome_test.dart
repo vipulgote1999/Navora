@@ -131,6 +131,17 @@ void main() {
     expect(find.text('Crash'), findsOneWidget);
     expect(find.text('Hazard'), findsOneWidget);
     expect(find.text('Traffic'), findsOneWidget);
+    // Every row keeps an explicit 48dp minimum hit box (ConstrainedBox
+    // floor, not the ListTile default).
+    for (final kind in ['Crash', 'Hazard', 'Traffic']) {
+      final row = find.ancestor(
+        of: find.text(kind),
+        matching: find.byType(ListTile),
+      );
+      expect(row, findsOneWidget);
+      final size = t.getSize(row);
+      expect(size.height, greaterThanOrEqualTo(48));
+    }
 
     await t.tap(find.text('Hazard'));
     await t.pump();

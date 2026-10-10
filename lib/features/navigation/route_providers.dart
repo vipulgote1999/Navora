@@ -114,9 +114,13 @@ final routesProvider = FutureProvider<List<TripRoute>>((ref) async {
 
 /// Per-mode first-route ETAs for the mode tabs (Task 5, parallel fetch).
 ///
-/// One entry per [RouteMode]; a null value means that mode failed — tabs
-/// fall back to the bare mode name. Empty while endpoints are unset.
-/// Never throws (each mode degrades independently).
+/// The drive ETA is NOT refetched here: it reuses the first route from
+/// [routesProvider] (the preview already fires one drive request, and the
+/// fair-use servers tolerate ~1 req/sec — a duplicate drive fetch would
+/// double preview traffic). Only bike/foot fetch in parallel; a null value
+/// means that mode failed — tabs fall back to the bare mode name. Empty
+/// while endpoints are unset. Never throws (each mode degrades
+/// independently).
 final modeEtasProvider =
     FutureProvider<Map<RouteMode, TripRoute?>>((ref) async {
   final origin = ref.watch(routeOriginProvider);
@@ -124,9 +128,17 @@ final modeEtasProvider =
   if (origin == null || destination == null) return const {};
   final waypoints = ref.watch(waypointsProvider);
   final repo = ref.watch(routingRepositoryProvider);
+  // Drive first: shared with the preview, never a second drive request.
+  TripRoute? drive;
+  try {
+    final routes = await ref.watch(routesProvider.future);
+    if (routes.isNotEmpty) drive = routes.first;
+  } catch (_) {
+    drive = null;
+  }
   try {
     final results = await Future.wait(
-      RouteMode.values.map((mode) async {
+      [RouteMode.bike, RouteMode.foot].map((mode) async {
         try {
           final routes = await repo.fetchRoutesForMode(
             origin: origin,
@@ -141,11 +153,12 @@ final modeEtasProvider =
       }),
     );
     return {
-      for (var i = 0; i < RouteMode.values.length; i++)
-        RouteMode.values[i]: results[i],
+      RouteMode.drive: drive,
+      RouteMode.bike: results[0],
+      RouteMode.foot: results[1],
     };
   } catch (_) {
-    return const {};
+    return {RouteMode.drive: drive};
   }
 });
 

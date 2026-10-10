@@ -87,4 +87,12 @@ void main() {
       'Alternate route',
     );
   });
+
+  test('road name is bare, via label adds the prefix', () {
+    // The reason line builds from the bare name — never coupled to the
+    // 'via ' prefix of routeViaName.
+    expect(routeRoadName(kFastRoute), 'MG Road');
+    expect(routeViaName(kFastRoute), 'via MG Road');
+    expect(routeRoadName(kUnnamedRoute), isEmpty);
+  });
 }

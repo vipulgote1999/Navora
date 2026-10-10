@@ -230,14 +230,42 @@ void main() {
       await t.pump();
       expect(ref.read(waypointsProvider), isEmpty);
     });
+
+    test('modeEtasProvider reuses the preview drive fetch', () async {
+      // Fair-use: the preview (routesProvider) already fires one drive
+      // request — modeEtas must NOT fire a second. Bike/foot fetch once each.
+      // Both providers are read, exactly like the preview sheet watches both.
+      final repo = _CountingRepo();
+      final container = ProviderContainer(
+        overrides: [
+          routingRepositoryProvider.overrideWithValue(repo),
+          routeOriginProvider.overrideWith(
+              (ref) => const LatLng(18.6545, 73.9412)),
+          routeDestinationProvider.overrideWith(
+              (ref) => const LatLng(18.6645, 73.9512)),
+        ],
+      );
+      addTearDown(container.dispose);
+      final routes = await container.read(routesProvider.future);
+      expect(routes, hasLength(1));
+      final etas = await container.read(modeEtasProvider.future);
+      expect(etas[RouteMode.drive], isNotNull);
+      expect(etas[RouteMode.bike], isNotNull);
+      expect(etas[RouteMode.foot], isNotNull);
+      expect(repo.counts[RouteMode.drive], 1);
+      expect(repo.counts[RouteMode.bike], 1);
+      expect(repo.counts[RouteMode.foot], 1);
+    });
   });
 
   group('multimode sheet UI', () {
     testWidgets('mode tabs render and switch travel mode', (t) async {
       final ref = await pumpSheetWithRoute(t);
       expect(find.bySemanticsLabel('Travel mode'), findsOneWidget);
-      // Labels carry per-mode ETAs once the parallel fetch lands.
+      // Labels carry per-mode ETAs once the parallel fetch lands (shared
+      // formatLongDuration math: 320s → '5 min', same as the preview header).
       expect(find.textContaining('Drive'), findsWidgets);
+      expect(find.text('Drive · 5 min'), findsOneWidget);
       await t.scrollUntilVisible(find.textContaining('Bike'), 200);
       await t.tap(find.textContaining('Bike'));
       await t.pump();
@@ -281,6 +309,16 @@ void main() {
       await t.pump();
       expect(ref.read(waypointsProvider), hasLength(1));
       expect(find.text('Stop 1'), findsOneWidget);
+      // The remove target is an explicit 48dp IconButton (never the 18px
+      // Chip.deleteIcon): assert the hit box, not just presence.
+      final removeButton = find.descendant(
+        of: find.bySemanticsLabel('Remove stop 1'),
+        matching: find.byType(IconButton),
+      );
+      expect(removeButton, findsOneWidget);
+      final hit = t.getSize(removeButton);
+      expect(hit.width, greaterThanOrEqualTo(48));
+      expect(hit.height, greaterThanOrEqualTo(48));
       // Fourth tap holds at 3.
       await t.tap(find.bySemanticsLabel('Add stops'));
       await t.pump();
@@ -323,6 +361,24 @@ class _SheetFakeRepo extends RoutingRepository {
     List<LatLng> waypoints = const [],
     http.Client? client,
   }) async => [_sheetRoute()];
+}
+
+/// Counts per-mode fetches so the no-duplicate-drive test can assert the
+/// preview drive request is reused (drive: 1, never 2).
+class _CountingRepo extends RoutingRepository {
+  final counts = <RouteMode, int>{};
+
+  @override
+  Future<List<TripRoute>> fetchRoutesForMode({
+    required LatLng origin,
+    required LatLng destination,
+    required RouteMode mode,
+    List<LatLng> waypoints = const [],
+    http.Client? client,
+  }) async {
+    counts[mode] = (counts[mode] ?? 0) + 1;
+    return [_sheetRoute()];
+  }
 }
 
 TripRoute _sheetRoute() => const TripRoute(

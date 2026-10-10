@@ -237,9 +237,17 @@ String formatArrivalTime(double durationS, {DateTime? now}) {
 /// Road summary for a route option card: first named road on the route,
 /// e.g. `via Nagar Road`. Empty when every step is unnamed.
 String routeViaName(TripRoute route) {
+  final name = routeRoadName(route);
+  return name.isEmpty ? '' : 'via $name';
+}
+
+/// First named road on the route, bare (`Nagar Road`, no `via` prefix).
+/// Empty when every step is unnamed. Shared by [routeViaName] and
+/// [routeReasonText] so the reason line never couples to the prefix.
+String routeRoadName(TripRoute route) {
   for (final step in route.steps) {
     final name = _stepRoadName(step);
-    if (name.isNotEmpty) return 'via $name';
+    if (name.isNotEmpty) return name;
   }
   return '';
 }
@@ -257,12 +265,13 @@ String _stepRoadName(RouteStep step) {
 ///
 /// Pure: the fastest route (OSRM best-first, index 0) reads
 /// `Fastest route now`; alternates read `Alternate via <road>` from
-/// [routeViaName], or `Alternate route` when no step names a road.
+/// [routeRoadName] (bare name, not the `via`-prefixed [routeViaName]),
+/// or `Alternate route` when no step names a road.
 String routeReasonText(TripRoute route, {required bool isFastest}) {
   if (isFastest) return 'Fastest route now';
-  final via = routeViaName(route);
-  if (via.isEmpty) return 'Alternate route';
-  return 'Alternate $via';
+  final road = routeRoadName(route);
+  if (road.isEmpty) return 'Alternate route';
+  return 'Alternate via $road';
 }
 
 /// Road-free base copy for the reroute banner.
@@ -285,10 +294,11 @@ String rerouteNoticeFor(TripRoute route) {
 /// Toll summary for a route option card, e.g. `Toll · ₹42`.
 ///
 /// Pure: always null for OSRM routes — OSRM exposes no toll data, so
-/// callers hide the toll chip on null. Valhalla-sourced routes may return
-/// non-null later; kept as a function (not a constant) so that switch
-/// needs no call-site changes.
-String? tollTextFor(TripRoute route) => null;
+/// callers hide the toll chip on null. The route argument is intentionally
+/// unused (`_`): Valhalla-sourced routes may return non-null later by
+/// reading per-leg toll fields off it; kept as a function (not a constant)
+/// so that switch needs no call-site changes.
+String? tollTextFor(TripRoute _) => null;
 
 /// Parses turn lanes from an OSRM step's `intersections` list.
 ///

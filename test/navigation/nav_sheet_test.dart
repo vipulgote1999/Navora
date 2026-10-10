@@ -57,6 +57,10 @@ class FakeRoutingRepository extends RoutingRepository {
   /// failure), later calls succeed. Drives the retry-refetch test.
   bool failFirst = false;
 
+  /// When true, the first call succeeds and every later call returns []
+  /// (simulated offline at reroute time). Drives the notice-clear test.
+  bool failLater = false;
+
   FakeRoutingRepository(this.route);
 
   @override
@@ -69,6 +73,7 @@ class FakeRoutingRepository extends RoutingRepository {
   }) async {
     calls++;
     if (failFirst && calls == 1) return const [];
+    if (failLater && calls > 1) return const [];
     return [route];
   }
 
@@ -593,6 +598,36 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
+    testWidgets('empty post-reroute refetch clears the notice', (t) async {
+      // Offline at reroute time: the refetch resolves [] (no route), so the
+      // optimistic base notice must not stick around with no route behind it.
+      final fake = FakeRoutingRepository(sampleRoute())..failLater = true;
+      await pumpSheet(t, overrides: [
+        routingRepositoryProvider.overrideWithValue(fake),
+        routeOriginProvider.overrideWith(
+            (ref) => const LatLng(18.6545, 73.9412)),
+        routeDestinationProvider.overrideWith(
+            (ref) => const LatLng(18.6645, 73.9512)),
+        navigatingProvider.overrideWith((ref) => true),
+      ]);
+      expect(fake.calls, 1);
+      final container =
+          ProviderScope.containerOf(t.element(find.byType(TripVibeSheet)));
+      container.read(myPositionProvider.notifier).state =
+          const LatLng(18.70, 74.00);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(fake.calls, 2);
+      expect(container.read(routeNoticeProvider), isNull);
+      expect(find.textContaining('Fastest route now'), findsNothing);
+      expect(
+        find.text('No route found — check connection'),
+        findsOneWidget,
+      );
+      expect(t.takeException(), isNull);
+    });
+
     testWidgets('swap exchanges origin and destination', (t) async {
       const a = LatLng(18.65, 73.94);
       const b = LatLng(18.66, 73.95);
@@ -657,8 +692,14 @@ void main() {
       ]);
       // Route-option chips keep their via labels; the preview header
       // below repeats the selected route's via name (Maps header).
+      // Chip-scoped matchers: the header repeats the same via text, so a
+      // bare textContaining('via …') would double-match.
       final chips = find.byType(ChoiceChip);
       expect(chips, findsNWidgets(2));
+      expect(
+        find.widgetWithText(ChoiceChip, '5 min · 2.3 km via MG Road'),
+        findsOneWidget,
+      );
       expect(find.text('via MG Road'), findsOneWidget);
       final container =
           ProviderScope.containerOf(t.element(find.byType(TripVibeSheet)));
@@ -668,6 +709,10 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
       expect(container.read(selectedRouteIndexProvider), 1);
       expect(find.text('Turn left onto Nagar Road'), findsOneWidget);
+      expect(
+        find.widgetWithText(ChoiceChip, '8 min · 3.1 km via Nagar Road'),
+        findsOneWidget,
+      );
     });
 
     group('navigation header banner', () {
