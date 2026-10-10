@@ -265,6 +265,17 @@ String routeReasonText(TripRoute route, {required bool isFastest}) {
   return 'Alternate $via';
 }
 
+/// Reroute banner text, Maps-style (`Fastest route now, avoids slowdown on
+/// Adarsh Nagar Rd.`).
+///
+/// Pure: base copy is `Fastest route now — updated for your position`; the
+/// road suffix from [routeViaName] is appended only when non-empty.
+String rerouteNoticeFor(TripRoute route) {
+  final via = routeViaName(route);
+  if (via.isEmpty) return 'Fastest route now — updated for your position';
+  return 'Fastest route now $via — updated for your position';
+}
+
 /// Toll summary for a route option card, e.g. `Toll · ₹42`.
 ///
 /// Pure: always null for OSRM routes — OSRM exposes no toll data, so

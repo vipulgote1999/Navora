@@ -541,8 +541,8 @@ class _RouteSection extends ConsumerWidget {
         final now = DateTime.now();
         if (last != null && now.difference(last) < _rerouteThrottle) return;
         ref.read(lastRerouteAtProvider.notifier).state = now;
-        ref.read(routeNoticeProvider.notifier).state = null;
         ref.read(routeOriginProvider.notifier).state = next;
+        ref.read(routeNoticeProvider.notifier).state = rerouteNoticeFor(route);
         ref.invalidate(routeProvider);
       }
     });
