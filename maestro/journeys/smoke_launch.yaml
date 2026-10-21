@@ -1,0 +1,23 @@
+appId: com.navora.navora
+name: "Smoke: app launches to map"
+tags:
+  - smoke
+---
+- runFlow: ../elements/loadElements.yaml
+- launchApp:
+    clearState: true
+    permissions:
+      location: allow
+      notifications: deny
+- extendedWaitUntil:
+    visible: "${output.home.searchBar}"
+    timeout: 60000
+- assertVisible: "${output.home.exploreTab}"
+- tapOn: "${output.home.navMenu}"
+- assertVisible: "${output.trips.createTripButton}"
+- assertVisible: "${output.trips.joinTripButton}"
+- takeScreenshot:
+    path: "smoke_launch.png"
+    optional: true
+- back
+- assertVisible: "${output.home.searchBar}"
