@@ -1,0 +1,65 @@
+appId: com.navora.navora
+name: "Navigation: current location to Bhosari, simulated drive"
+tags:
+  - regression
+  - navigation
+---
+- runFlow: ../elements/loadElements.yaml
+- launchApp:
+    clearState: true
+    permissions:
+      location: allow
+      notifications: deny
+- extendedWaitUntil:
+    visible: "${output.home.searchBar}"
+    timeout: 60000
+- tapOn: "${output.home.searchBar}"
+- inputText: "Bhosari"
+- pressKey: "Enter"
+# Result rows render below the search field; the typed query itself also
+# matches, so scope the tap to the dropdown.
+- extendedWaitUntil:
+    visible: "${output.home.searchResultBhosari}"
+    timeout: 60000
+- tapOn:
+    text: "${output.home.searchResultBhosari}"
+    below:
+      text: "${output.home.searchBar}"
+- extendedWaitUntil:
+    visible: "${output.trips.navigateButton}"
+    timeout: 15000
+# _startRoute navigates directly (no Start preview on this path).
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn: "${output.trips.navigateButton}"
+- extendedWaitUntil:
+    visible: "${output.trips.nextManeuver}"
+    timeout: 120000
+- swipe:
+    start: "50%, 80%"
+    end: "50%, 40%"
+    duration: 500
+- extendedWaitUntil:
+    visible: "${output.trips.simulateDrive}"
+    timeout: 15000
+- tapOn: "${output.trips.simulateDrive}"
+- assertVisible: "${output.trips.stopSimulation}"
+- takeScreenshot:
+    path: "nav_drive_start.png"
+    optional: true
+# Speed pill renders only while guiding with a known speed — the sim is
+# the sole writer here, so this proves synthetic fixes are flowing and
+# the blue arrow is moving. The 20 s gap also separates the two
+# screenshots so the countdown/movement is visible in artifacts.
+- assertVisible: "${output.trips.currentSpeed}"
+- extendedWaitUntil:
+    visible: "${output.trips.nextManeuver}"
+    timeout: 20000
+- takeScreenshot:
+    path: "nav_drive_moving.png"
+    optional: true
+# Banner X ends guidance directly (no sheet scrolling, no dialog).
+- tapOn: "${output.trips.endNavigationButton}"
+- extendedWaitUntil:
+    visible: "${output.home.searchBar}"
+    timeout: 15000

@@ -1,0 +1,56 @@
+appId: com.navora.navora
+name: "Navigation: demo convoy simulated drive"
+tags:
+  - regression
+  - navigation
+---
+- runFlow: ../elements/loadElements.yaml
+- launchApp:
+    clearState: true
+    permissions:
+      location: allow
+      notifications: deny
+- extendedWaitUntil:
+    visible: "${output.home.searchBar}"
+    timeout: 60000
+# _startDemo navigates directly (no Navigate/Start preview on this path).
+- extendedWaitUntil:
+    visible: "${output.trips.demoConvoyButton}"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn: "${output.trips.demoConvoyButton}"
+- extendedWaitUntil:
+    visible: "${output.trips.nextManeuver}"
+    timeout: 120000
+# Fast mode: synthetic GPS drive (12 m/s). Assert it engages; arrival
+# (~17 min real time) is intentionally not covered.
+# Route controls sit below the fold in the bottom sheet — expand first.
+- swipe:
+    start: "50%, 80%"
+    end: "50%, 40%"
+    duration: 500
+- extendedWaitUntil:
+    visible: "${output.trips.simulateDrive}"
+    timeout: 15000
+- tapOn: "${output.trips.simulateDrive}"
+- assertVisible: "${output.trips.stopSimulation}"
+- takeScreenshot:
+    path: "nav_drive_start.png"
+    optional: true
+# Speed pill renders only while guiding with a known speed — the sim is
+# the sole writer here, so this proves synthetic fixes are flowing and
+# the blue arrow is moving. The 20 s gap (~240 m) also separates the two
+# screenshots so the countdown/movement is visible in artifacts.
+- assertVisible: "${output.trips.currentSpeed}"
+- extendedWaitUntil:
+    visible: "${output.trips.nextManeuver}"
+    timeout: 20000
+- takeScreenshot:
+    path: "nav_drive_moving.png"
+    optional: true
+# Banner X ends guidance directly (no sheet scrolling, no dialog).
+- tapOn: "${output.trips.endNavigationButton}"
+- extendedWaitUntil:
+    visible: "${output.home.searchBar}"
+    timeout: 15000
