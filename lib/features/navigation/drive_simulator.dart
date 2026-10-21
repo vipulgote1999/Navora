@@ -29,7 +29,7 @@ class DriveSimulator {
 
   /// Drives [route] from its first point at [speedMps].
   void start(WidgetRef ref, TripRoute route,
-      {double speedMps = 12,
+      {double speedMps = 60,
       Duration tick = const Duration(milliseconds: 800)}) {
     stop();
     final points = route.points;
