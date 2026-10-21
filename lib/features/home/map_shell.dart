@@ -383,26 +383,26 @@ class GuidanceRecenterPill extends ConsumerWidget {
 
 /// Base-map style cycler: standard → dark → satellite.
 ///
-/// One control with semantics label `Map style`; [ConvoyMap] switches its
-/// tile layer (URL + attribution) off [mapStyleProvider].
+/// Announces the current style (`Map style: <name>`) and the next one
+/// (`Change map style: <name>`); [ConvoyMap] switches its MapLibre style
+/// off [mapStyleProvider]. Choice persists via [saveMapStyle].
 class _MapStyleButton extends ConsumerWidget {
   const _MapStyleButton();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final style = ref.watch(mapStyleProvider);
+    final next = MapStyle.values[(style.index + 1) % MapStyle.values.length];
     return Semantics(
-      label: 'Map style',
+      label: 'Map style: ${style.name}',
       button: true,
       child: FloatingActionButton.small(
         heroTag: 'map-style',
-        tooltip: 'Change map style',
+        tooltip: 'Change map style: ${next.name}',
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF5F6368),
         elevation: 2,
         onPressed: () {
-          final next =
-              MapStyle.values[(style.index + 1) % MapStyle.values.length];
           unawaited(saveMapStyle(ref, next));
         },
         child: const Icon(Icons.layers_outlined),
