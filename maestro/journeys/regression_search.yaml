@@ -1,0 +1,23 @@
+appId: com.navora.navora
+name: "Regression: search for a place"
+tags:
+  - regression
+  - wip
+---
+- runFlow: ../elements/loadElements.yaml
+- launchApp:
+    clearState: true
+    permissions:
+      location: allow
+      notifications: deny
+- extendedWaitUntil:
+    visible: "${output.home.searchBar}"
+    timeout: 60000
+- tapOn: "${output.home.searchBar}"
+- inputText: "Pune"
+- pressKey: "Enter"
+# Results depend on network (Photon); assert only what we typed until
+# result-row identifiers land. Promote by removing the wip tag once stable.
+- extendedWaitUntil:
+    visible: "Pune"
+    timeout: 15000
