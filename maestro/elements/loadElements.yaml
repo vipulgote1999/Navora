@@ -1,0 +1,4 @@
+appId: com.navora.navora
+---
+- runScript: home.js
+- runScript: trips.js

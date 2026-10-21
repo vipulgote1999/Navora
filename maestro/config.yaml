@@ -1,0 +1,21 @@
+# Navora Maestro workspace
+appId: com.navora.navora
+
+# Discover test flows. Helpers in elements/ are never run standalone.
+flows:
+  - "journeys/**"
+
+# 'wip' flows are excluded from default runs until they are stable.
+excludeTags:
+  - wip
+
+# Smoke runs first, in this order. Suite continues on failure so one
+# broken journey does not hide the rest. CI gates on the exit code.
+executionOrder:
+  continueOnFailure: true
+  flowsOrder:
+    - smoke_launch
+    - smoke_create_trip
+    - smoke_join_trip
+    - regression_demo_convoy
+    - regression_navigate_bhosari
