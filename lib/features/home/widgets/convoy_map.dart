@@ -122,6 +122,89 @@ Future<Uint8List> navArrowPng({int size = 96}) async {
   return bytes!.buffer.asUint8List();
 }
 
+/// Name of the runtime-generated driving-avatar car image (see [navCarPng]).
+const navCarImageName = 'navora-car';
+
+/// Renders a red-car dot PNG: white-ringed red disc with a top-view car
+/// silhouette, pointing up (rotation applied by the symbol's `iconRotate`).
+///
+/// Same runtime-image path as [navArrowPng] (the style sprite has no car
+/// glyph): installed via `addImage`, re-added after every style load.
+/// Pure pixels (no map I/O): returns PNG bytes, `size`×`size`.
+Future<Uint8List> navCarPng({int size = 96}) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  const red = ui.Color(0xFFE53935);
+  const white = ui.Color(0xFFFFFFFF);
+  const dark = ui.Color(0xFFB71C1C);
+  final w = size.toDouble();
+  final c = ui.Offset(w / 2, w / 2);
+  // White-ringed red disc.
+  canvas.drawCircle(c, w * 0.46, ui.Paint()..color = white);
+  canvas.drawCircle(c, w * 0.40, ui.Paint()..color = red);
+  // Top-view car body in white.
+  canvas.drawRRect(
+    ui.RRect.fromRectAndRadius(
+      ui.Rect.fromCenter(center: c, width: w * 0.30, height: w * 0.52),
+      ui.Radius.circular(w * 0.08),
+    ),
+    ui.Paint()..color = white,
+  );
+  // Cabin cutout in red.
+  canvas.drawRRect(
+    ui.RRect.fromRectAndRadius(
+      ui.Rect.fromCenter(
+        center: c.translate(0, -w * 0.04),
+        width: w * 0.22,
+        height: w * 0.22,
+      ),
+      ui.Radius.circular(w * 0.05),
+    ),
+    ui.Paint()..color = red,
+  );
+  // Wheels: four dark nubs on the body flanks.
+  final wheelPaint = ui.Paint()..color = dark;
+  for (final dx in [-1.0, 1.0]) {
+    for (final dy in [-1.0, 1.0]) {
+      canvas.drawRect(
+        ui.Rect.fromCenter(
+          center: c.translate(dx * w * 0.17, dy * w * 0.17),
+          width: w * 0.07,
+          height: w * 0.12,
+        ),
+        wheelPaint,
+      );
+    }
+  }
+  final image = await recorder.endRecording().toImage(size, size);
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  return bytes!.buffer.asUint8List();
+}
+
+/// Runtime image name for the own-position chevron under [avatar].
+///
+/// Pure: falls back to the style sprite's `triangle` when the runtime
+/// image for the active avatar is not installed yet.
+String navAvatarImage({
+  required DrivingAvatar avatar,
+  required bool carAdded,
+  required bool arrowAdded,
+}) {
+  if (avatar == DrivingAvatar.car) {
+    return carAdded ? navCarImageName : 'triangle';
+  }
+  return arrowAdded ? navArrowImageName : 'triangle';
+}
+
+/// Chevron size for [avatar]: the car reads larger than the guiding
+/// arrow; the arrow follows [navArrowSize].
+double navAvatarSize({
+  required bool navigating,
+  required DrivingAvatar avatar,
+}) =>
+    avatar == DrivingAvatar.car ? 1.0 : navArrowSize(navigating: navigating);
+
 /// OSM convoy map canvas on MapLibre vector tiles (OpenFreeMap, keyless).
 ///
 /// Same provider contract as before: consumes [mapFollowModeProvider]
@@ -164,6 +247,9 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   /// Whether the runtime nav-arrow image is installed in the live style
   /// (images die with style resets — re-added per style load).
   bool _arrowImageAdded = false;
+
+  /// Whether the runtime car-avatar image is installed (same lifecycle).
+  bool _carImageAdded = false;
 
   /// Native line id → route index (alternates, casing, and main line all
   /// map to their route) for tap-to-select via `onLineTapped`.
@@ -375,7 +461,7 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   Future<void> _syncSymbols() async {
     final c = _ml;
     if (c == null || !_styleLoaded) return;
-    await _ensureArrowImage(c);
+    await _ensureNavImages(c);
     final now = DateTime.now();
 
     final tripsAsync = ref.read(watchTripsProvider);
@@ -525,9 +611,17 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
           'me-arrow',
           ml.SymbolOptions(
             geometry: _mlLatLng(me),
-            iconImage:
-                _arrowImageAdded ? navArrowImageName : 'triangle',
-            iconSize: navArrowSize(navigating: guiding),
+            // Driving avatar (Task 4 ops menu): car swaps the blue arrow
+            // for the red-car runtime image at a larger size.
+            iconImage: navAvatarImage(
+              avatar: ref.read(drivingAvatarProvider),
+              carAdded: _carImageAdded,
+              arrowAdded: _arrowImageAdded,
+            ),
+            iconSize: navAvatarSize(
+              navigating: guiding,
+              avatar: ref.read(drivingAvatarProvider),
+            ),
             iconRotate: _smooth,
           ),
           const {},
@@ -716,17 +810,26 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     }
   }
 
-  /// Installs the runtime nav-arrow image once per live style.
+  /// Installs the runtime nav images once per live style.
   ///
   /// Never throws: on failure the chevron falls back to the sprite's
   /// `triangle` (see `me-arrow` below).
-  Future<void> _ensureArrowImage(ml.MapLibreMapController c) async {
-    if (_arrowImageAdded) return;
-    try {
-      await c.addImage(navArrowImageName, await navArrowPng());
-      _arrowImageAdded = true;
-    } catch (_) {
-      // Offline/teardown: fallback triangle still works.
+  Future<void> _ensureNavImages(ml.MapLibreMapController c) async {
+    if (!_arrowImageAdded) {
+      try {
+        await c.addImage(navArrowImageName, await navArrowPng());
+        _arrowImageAdded = true;
+      } catch (_) {
+        // Offline/teardown: fallback triangle still works.
+      }
+    }
+    if (!_carImageAdded) {
+      try {
+        await c.addImage(navCarImageName, await navCarPng());
+        _carImageAdded = true;
+      } catch (_) {
+        // Offline/teardown: fallback triangle still works.
+      }
     }
   }
 
@@ -888,6 +991,7 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       _lineRoutes.clear();
       _linesKey = '';
       _arrowImageAdded = false;
+      _carImageAdded = false;
       _esriAdded = false;
       setState(() {
         _styleLoaded = false;
@@ -908,6 +1012,8 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     ref.watch(routesProvider);
     ref.watch(selectedRouteIndexProvider);
     ref.watch(navigatingProvider);
+    // Avatar swaps rebuild the chevron on the next post-frame sync.
+    ref.watch(drivingAvatarProvider);
     final liveSel = ref.watch(selectedTripIdProvider);
     if (liveSel != null) ref.watch(livePositionsProvider(liveSel));
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbols());

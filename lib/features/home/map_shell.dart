@@ -23,8 +23,11 @@ import 'package:navora/features/trips/providers/trip_providers.dart';
 import 'package:navora/shared/models/trip.dart';
 import 'package:navora/shared/widgets/trip_card.dart';
 
+/// Bottom offset lifting the guidance Re-center pill above the taller
+/// nav-mode ETA sheet + drive controls. Visual device check deferred.
+const guidanceRecenterBottomOffset = 384.0;
+
 /// Maps-home shell: drawer + bottom nav over a [ConvoyMap] stack.
-///
 /// Index 0 (Explore) is the bare map stack. Index 1 (You) overlays the
 /// auth-filtered trip list; index 2 (Contribute) overlays Create/Join
 /// quick actions that push the same placeholder routes as [TripDrawer].
@@ -198,6 +201,16 @@ class _MapShellState extends ConsumerState<MapShell>
                 bottom: 320,
                 child: NavSpeedPill(),
               ),
+            // Google Maps: Re-center pill centered above the drive
+            // controls once panned away (self-hiding in explore mode
+            // and while following).
+            if (navigating)
+              const Positioned(
+                left: 0,
+                right: 0,
+                bottom: guidanceRecenterBottomOffset,
+                child: Center(child: GuidanceRecenterPill()),
+              ),
             // Google Maps: no layer switcher while guiding.
             if (!navigating)
               const Positioned(
@@ -319,6 +332,47 @@ class _RouteErrorLine extends ConsumerWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Re-center pill for guided navigation (Maps `Re-center` pill).
+///
+/// Visible iff navigating AND follow != me — [ConvoyMap] already breaks
+/// follow on manual pan (`_onCameraMove` → [FollowMode.none]), so this
+/// pill is the way back. Tap restores [FollowMode.me]. Self-hiding, so it
+/// never leaks into explore mode. Mirrors the `_MapStyleButton` FAB
+/// pattern: Semantics(label, button: true) + 48dp hit box.
+class GuidanceRecenterPill extends ConsumerWidget {
+  const GuidanceRecenterPill({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final navigating = ref.watch(navigatingProvider);
+    final follow = ref.watch(mapFollowModeProvider);
+    if (!navigating || follow == FollowMode.me) {
+      return const SizedBox.shrink();
+    }
+    final pill = FloatingActionButton.extended(
+      heroTag: 'guidance-recenter',
+      backgroundColor: Colors.white,
+      foregroundColor: const Color(0xFF1A73E8),
+      elevation: 2,
+      icon: const Icon(Icons.my_location),
+      label: const Text('Re-center'),
+      onPressed: () =>
+          ref.read(mapFollowModeProvider.notifier).state = FollowMode.me,
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      child: Center(
+        child: Semantics(
+          label: 'Re-center',
+          button: true,
+          excludeSemantics: true,
+          child: pill,
         ),
       ),
     );

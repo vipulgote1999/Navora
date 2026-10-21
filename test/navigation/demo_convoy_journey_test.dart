@@ -56,6 +56,17 @@ class _SimRepo extends RoutingRepository {
     required LatLng origin,
     required LatLng destination,
     String profile = 'driving',
+    List<LatLng> waypoints = const [],
+    http.Client? client,
+  }) async =>
+      [route];
+
+  @override
+  Future<List<TripRoute>> fetchRoutesForMode({
+    required LatLng origin,
+    required LatLng destination,
+    required RouteMode mode,
+    List<LatLng> waypoints = const [],
     http.Client? client,
   }) async =>
       [route];
@@ -90,7 +101,9 @@ void main() {
     final container =
         ProviderScope.containerOf(t.element(find.byType(TripVibeSheet)));
 
-    // 1. Launch the demo convoy from the explore row.
+    // 1. Launch the demo convoy from the explore row (the Maps preview
+    // header above pushes it below the fold: scroll it into view first).
+    await t.scrollUntilVisible(find.text('Demo convoy'), 100);
     await t.tap(find.text('Demo convoy'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 100));
@@ -117,6 +130,7 @@ void main() {
     expect(find.textContaining('Bapu ·'), findsOneWidget);
 
     // 3. Exit: End disposes the demo, stops ticks, restores explore.
+    await t.scrollUntilVisible(find.text('End'), -100);
     await t.tap(find.text('End'));
     await t.pump();
     expect(container.read(navigatingProvider), isFalse);

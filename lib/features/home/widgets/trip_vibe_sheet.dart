@@ -4,13 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:navora/features/home/map/map_tiles.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/map_fabs.dart';
+import 'package:navora/features/home/widgets/route_itinerary_sheet.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/navigation/drive_camera.dart';
 import 'package:navora/features/navigation/route_icons.dart';
 import 'package:navora/features/navigation/route_models.dart';
 import 'package:navora/features/navigation/route_providers.dart';
+import 'package:navora/features/navigation/routing_repository.dart';
 import 'package:navora/features/trips/data/demo_bhosari_route.dart';
 import 'package:navora/features/trips/data/demo_convoy_repository.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
@@ -270,6 +273,12 @@ class TripVibeSheet extends ConsumerWidget {
                 if (routeRequested) ...[
                   const _RouteSection(),
                   const Divider(height: 24),
+                ],
+                // Google Maps: while guiding, the ops menu (media, report,
+                // share, search, directions, toggles, avatar) sits below
+                // the route card — explore UI stays hidden until End/Clear.
+                if (navigating) ...[
+                  const _NavOpsMenu(),
                 ],
                 // Google Maps: guiding hides vibe summary + trip list — the
                 // sheet is route-only until End/Clear restores explore UI.
@@ -533,15 +542,38 @@ class _RouteSection extends ConsumerWidget {
         final now = DateTime.now();
         if (last != null && now.difference(last) < _rerouteThrottle) return;
         ref.read(lastRerouteAtProvider.notifier).state = now;
-        ref.read(routeNoticeProvider.notifier).state = null;
         ref.read(routeOriginProvider.notifier).state = next;
+        // Road-free base copy: the refetch hasn't landed, so the old
+        // route's road must not freeze into the banner (refresh below
+        // suffixes the NEW route's road once it resolves).
+        ref.read(routeNoticeProvider.notifier).state = rerouteBaseNotice;
         ref.invalidate(routeProvider);
       }
+    });
+
+    // Reroute refresh: suffix the pending base notice with the NEW route's
+    // road. Settled-data only — reloads carry the previous (stale) value
+    // while loading. Any other notice (arrival, null) is left alone. When
+    // the post-reroute refetch resolves empty (offline), the optimistic
+    // base notice is cleared — never a banner with no route behind it.
+    ref.listen<AsyncValue<TripRoute?>>(routeProvider, (prev, next) {
+      if (next.isLoading) return;
+      if (ref.read(routeNoticeProvider) != rerouteBaseNotice) return;
+      final fresh = next.value;
+      ref.read(routeNoticeProvider.notifier).state =
+          fresh == null ? null : rerouteNoticeFor(fresh);
     });
 
     final route = routeAsync.value;
     final currentStep =
         (me != null && route != null) ? nearestStepIndex(route, me) : -1;
+    // Preview header metadata (Maps order): a null toll hides the chip —
+    // OSRM exposes no toll data; Valhalla-sourced routes may fill it later.
+    final previewVia = route == null ? '' : routeViaName(route);
+    final previewToll = route == null ? null : tollTextFor(route);
+    final previewTripId = ref.watch(selectedTripIdProvider);
+    final previewSaved = previewTripId != null &&
+        ref.watch(savedTripIdsProvider).contains(previewTripId);
 
     return Semantics(
       label: 'Route details',
@@ -631,6 +663,13 @@ class _RouteSection extends ConsumerWidget {
               ),
             ],
           ),
+          // Mode tabs + prefs + stops (Task 5). Transit is out of scope:
+          // drive/bike/foot only, matching OSRM capability.
+          const SizedBox(height: 8),
+          const _ModeTabs(),
+          const SizedBox(height: 8),
+          const _RoutePrefs(),
+          const _WaypointStops(),
           // Gray alternate routes as option cards (Maps route options).
           if (routes.length > 1) ...[
             const SizedBox(height: 8),
@@ -746,20 +785,145 @@ class _RouteSection extends ConsumerWidget {
               const _PacerChips(),
           ] else if (route != null) ...[
             const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(48, 52),
-                ),
-                onPressed: () {
-                  ref.read(routeNoticeProvider.notifier).state = null;
-                  ref.read(navigatingProvider.notifier).state = true;
-                  ref.read(mapFollowModeProvider.notifier).state =
-                      FollowMode.me;
-                },
-                child: const Text('Start'),
+            // Maps preview order: green time → reason → meta → action row.
+            Text(
+              formatLongDuration(route.durationS),
+              style: TextStyle(
+                color: Colors.green.shade800,
+                fontSize: 28,
+                fontWeight: FontWeight.w500,
+                height: 1.1,
               ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              routeReasonText(route, isFastest: selectedIndex == 0),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${(route.distanceM / 1000).toStringAsFixed(1)} km · ${formatArrivalTime(route.durationS)}',
+              style: TextStyle(
+                color: Colors.grey.shade700,
+                fontSize: 16,
+              ),
+            ),
+            if (previewVia.isNotEmpty)
+              Text(
+                previewVia,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            if (previewToll != null) Chip(label: Text(previewToll)),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(48, 52),
+                    ),
+                    onPressed: () {
+                      ref.read(routeNoticeProvider.notifier).state = null;
+                      ref.read(navigatingProvider.notifier).state = true;
+                      ref.read(mapFollowModeProvider.notifier).state =
+                          FollowMode.me;
+                    },
+                    child: const Text('Start'),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                // Add stops (Task 5): enabled — taps drop the current
+                // search focus as an intermediate stop (max 3, inserted
+                // between origin/destination). Disabled with a tooltip
+                // reason when there is nothing to add.
+                Builder(
+                  builder: (context) {
+                    final stops = ref.watch(waypointsProvider);
+                    final LatLng? stop = searchPlace == null
+                        ? null
+                        : LatLng(searchPlace.lat, searchPlace.lng);
+                    final canAdd =
+                        stop != null && stops.length < maxWaypoints;
+                    final reason = stops.length >= maxWaypoints
+                        ? 'Max 3 stops'
+                        : (stop == null
+                            ? 'Search a place to add it as a stop'
+                            : 'Add search result as a stop');
+                    return Tooltip(
+                      message: reason,
+                      child: Semantics(
+                        label: 'Add stops',
+                        button: true,
+                        enabled: canAdd,
+                        child: IconButton(
+                          icon:
+                              const Icon(Icons.add_location_alt_outlined),
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                          // Null-checked inline (not via `canAdd`) so
+                          // promotion is explicit at the use site.
+                          onPressed: stop == null ||
+                                  stops.length >= maxWaypoints
+                              ? null
+                              : () => addWaypoint(ref, stop),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                Semantics(
+                  label: 'Share route',
+                  button: true,
+                  child: IconButton(
+                    icon: const Icon(Icons.share_outlined),
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    tooltip: 'Share route',
+                    onPressed: destination == null
+                        ? null
+                        : () async {
+                            try {
+                              final label = _destinationLabel(
+                                destination,
+                                searchPlace,
+                              );
+                              await Share.share(
+                                '$label\n'
+                                'https://www.openstreetmap.org/'
+                                '?mlat=${destination.latitude}'
+                                '&mlon=${destination.longitude}'
+                                '#map=15/${destination.latitude}/${destination.longitude}',
+                              );
+                            } catch (_) {
+                              // No share target: stay on the map.
+                            }
+                          },
+                  ),
+                ),
+                Semantics(
+                  label: previewSaved ? 'Unsave trip' : 'Save trip',
+                  button: true,
+                  child: IconButton(
+                    icon: Icon(previewSaved
+                        ? Icons.bookmark
+                        : Icons.bookmark_border),
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    tooltip: previewSaved ? 'Unsave trip' : 'Save trip',
+                    onPressed: previewTripId == null
+                        ? null
+                        : () async {
+                            await toggleSavedTrip(ref, previewTripId);
+                          },
+                  ),
+                ),
+              ],
             ),
           ],
           if (notice != null) ...[
@@ -830,6 +994,332 @@ class _RouteSection extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Travel-mode tabs (Task 5): drive/bike/foot with per-mode ETAs from
+/// [modeEtasProvider] (parallel fetch). A mode whose fetch failed shows its
+/// bare name. Transit is out of scope (no free GTFS wiring). 48dp segments
+/// with container semantics; switching resets the selected alternate.
+class _ModeTabs extends ConsumerWidget {
+  const _ModeTabs();
+
+  String _tabLabel(String name, TripRoute? eta) {
+    if (eta == null) return name;
+    // Shared ETA math (formatLongDuration family) — never separate math,
+    // so tab ETAs match the preview header and footer.
+    return '$name · ${formatLongDuration(eta.durationS)}';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(routeModeProvider);
+    final etas =
+        ref.watch(modeEtasProvider).value ?? const <RouteMode, TripRoute?>{};
+    return Semantics(
+      label: 'Travel mode',
+      container: true,
+      child: SegmentedButton<RouteMode>(
+        style: SegmentedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+        ),
+        segments: [
+          ButtonSegment<RouteMode>(
+            value: RouteMode.drive,
+            label: Text(_tabLabel('Drive', etas[RouteMode.drive])),
+            icon: const Icon(Icons.directions_car),
+          ),
+          ButtonSegment<RouteMode>(
+            value: RouteMode.bike,
+            label: Text(_tabLabel('Bike', etas[RouteMode.bike])),
+            icon: const Icon(Icons.directions_bike),
+          ),
+          ButtonSegment<RouteMode>(
+            value: RouteMode.foot,
+            label: Text(_tabLabel('Walk', etas[RouteMode.foot])),
+            icon: const Icon(Icons.directions_walk),
+          ),
+        ],
+        selected: {mode},
+        onSelectionChanged: (selected) {
+          ref.read(routeModeProvider.notifier).state = selected.first;
+          ref.read(selectedRouteIndexProvider.notifier).state = 0;
+        },
+      ),
+    );
+  }
+}
+
+/// Honest route prefs (Task 5): toggles only. The OSRM car profile cannot
+/// enforce avoid-tolls/highways, so an active pref shows a
+/// `Filtered locally — coming soon` note — never a silent claim of
+/// filtered routing. 48dp chips with toggle semantics.
+class _RoutePrefs extends ConsumerWidget {
+  const _RoutePrefs();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final avoidTolls = ref.watch(avoidTollsProvider);
+    final avoidHighways = ref.watch(avoidHighwaysProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            Semantics(
+              label: 'Avoid tolls',
+              toggled: avoidTolls,
+              child: FilterChip(
+                label: const Text('Avoid tolls'),
+                selected: avoidTolls,
+                onSelected: (v) =>
+                    ref.read(avoidTollsProvider.notifier).state = v,
+              ),
+            ),
+            Semantics(
+              label: 'Avoid highways',
+              toggled: avoidHighways,
+              child: FilterChip(
+                label: const Text('Avoid highways'),
+                selected: avoidHighways,
+                onSelected: (v) =>
+                    ref.read(avoidHighwaysProvider.notifier).state = v,
+              ),
+            ),
+          ],
+        ),
+        if (avoidTolls || avoidHighways)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Filtered locally — coming soon'),
+          ),
+      ],
+    );
+  }
+}
+
+/// Intermediate-stop chips (Task 5, max [maxWaypoints]).
+///
+/// Zero-height while no stops. Each stop is a label chip plus an explicit
+/// 48dp [IconButton] remove target ([removeWaypoint] clamps the index like
+/// the selected-route readers); adding happens at the `Add stops` control
+/// in the preview action row. A bare `Chip.deleteIcon` (18px) is NOT used
+/// — its tap target is under the 48dp minimum.
+class _WaypointStops extends ConsumerWidget {
+  const _WaypointStops();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stops = ref.watch(waypointsProvider);
+    if (stops.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Semantics(
+        label: 'Route stops',
+        container: true,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var i = 0; i < stops.length; i++)
+              Semantics(
+                label: 'Remove stop ${i + 1}',
+                button: true,
+                // Own boundary: without container the label merges up into
+                // the ancestor `Route stops` node (the Chip introduces a
+                // child boundary), leaving no `Remove stop N` node behind.
+                container: true,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Chip(label: Text('Stop ${i + 1}')),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
+                        onPressed: () => removeWaypoint(ref, i),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Nav-mode ops menu: Maps bottom-sheet rows while guiding.
+///
+/// Rendered ONLY while [navigatingProvider] is true (the caller gates it).
+/// Plain rows inside the sheet's scroll view — no nested scrollables to
+/// trap gestures. Maps order: media stub, report, share, search,
+/// directions, traffic toggle, satellite toggle, driving avatar.
+/// Every row is 48dp with explicit Semantics. Traffic stays a pure state
+/// flag (OSRM has no congestion data — Global Constraint); satellite
+/// writes the real [mapStyleProvider]; avatar cycles arrow/car.
+class _NavOpsMenu extends ConsumerWidget {
+  const _NavOpsMenu();
+
+  /// Shares an OSM link to the destination plus the live-trip id via the
+  /// existing [Share.share] path. Never throws (no share target in tests).
+  Future<void> _shareTripProgress(WidgetRef ref) async {
+    final dest = ref.read(routeDestinationProvider);
+    final tripId = ref.read(selectedTripIdProvider);
+    final link = dest == null
+        ? 'https://www.openstreetmap.org/'
+            '#map=14/$defaultMapCenterLat/$defaultMapCenterLng'
+        : 'https://www.openstreetmap.org/'
+            '?mlat=${dest.latitude}&mlon=${dest.longitude}'
+            '#map=15/${dest.latitude}/${dest.longitude}';
+    try {
+      await Share.share(
+        'Follow my Navora trip'
+        '${tripId == null ? '' : ' ($tripId)'}:\n$link',
+      );
+    } catch (_) {
+      // No share target: stay on the map, never crash.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final traffic = ref.watch(showTrafficProvider);
+    final satellite = ref.watch(mapStyleProvider) == MapStyle.satellite;
+    final avatar = ref.watch(drivingAvatarProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _opsRow(
+          label: 'Music',
+          icon: Icons.music_note,
+          onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Music coming soon')),
+          ),
+        ),
+        _opsRow(
+          label: 'Add a report',
+          icon: Icons.add_circle_outline,
+          // Task 3 entry point — reuse it, never a second report sheet.
+          onTap: () => ReportSheet.show(context),
+        ),
+        _opsRow(
+          label: 'Share trip progress',
+          icon: Icons.share_outlined,
+          onTap: () => _shareTripProgress(ref),
+        ),
+        // Corridor search lands later: until then a stub tooltip plus a
+        // focus request so the search field is ready for typed queries.
+        Tooltip(
+          message: 'Search along route coming soon',
+          child: _opsRow(
+            label: 'Search along route',
+            icon: Icons.search,
+            onTap: () {
+              ref.read(searchFieldFocusNonceProvider.notifier).state++;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Search along route coming soon'),
+                ),
+              );
+            },
+          ),
+        ),
+        _opsRow(
+          label: 'Directions',
+          icon: Icons.directions,
+          // Task 2 itinerary — same entry as the banner list icon.
+          onTap: () => RouteItinerarySheet.show(context),
+        ),
+        _opsToggle(
+          label: 'Show traffic on map',
+          value: traffic,
+          onChanged: (v) {
+            ref.read(showTrafficProvider.notifier).state = v;
+            if (v && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Traffic overlay coming soon'),
+                ),
+              );
+            }
+          },
+        ),
+        _opsToggle(
+          label: 'Show satellite map',
+          value: satellite,
+          onChanged: (v) {
+            ref.read(mapStyleProvider.notifier).state =
+                v ? MapStyle.satellite : MapStyle.standard;
+          },
+        ),
+        _opsRow(
+          label: 'Driving avatar',
+          icon: Icons.navigation,
+          trailing: avatar == DrivingAvatar.car ? 'Car' : 'Arrow',
+          onTap: () => ref
+              .read(drivingAvatarProvider.notifier)
+              .state = avatar == DrivingAvatar.car
+                  ? DrivingAvatar.arrow
+                  : DrivingAvatar.car,
+        ),
+      ],
+    );
+  }
+}
+
+/// One 48dp ops row with button semantics. [trailing] shows the current
+/// value for cycling rows (avatar).
+Widget _opsRow({
+  required String label,
+  required IconData icon,
+  required VoidCallback onTap,
+  String? trailing,
+}) {
+  return Semantics(
+    label: label,
+    button: true,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(label),
+        trailing: trailing == null ? null : Text(trailing),
+        onTap: onTap,
+      ),
+    ),
+  );
+}
+
+/// One 48dp toggle row. The [Switch] is semantics-transparent so the row
+/// exposes a single merged `label` node; `toggled` carries the on/off
+/// state to assistive tech (the excluded Switch contributes none).
+/// Tapping the row or the switch flips the value.
+Widget _opsToggle({
+  required String label,
+  required bool value,
+  required ValueChanged<bool> onChanged,
+}) {
+  return Semantics(
+    label: label,
+    toggled: value,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: ListTile(
+        title: Text(label),
+        trailing: ExcludeSemantics(
+          child: Switch(value: value, onChanged: onChanged),
+        ),
+        onTap: () => onChanged(!value),
+      ),
+    ),
+  );
 }
 
 /// Per-member remaining chips for the demo convoy (`Abhi · 2.1 km · 4 min`).

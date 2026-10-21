@@ -27,10 +27,12 @@ class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
   final _places = PlacesRepository();
   Timer? _debounce;
   int _token = 0;
+  final _focus = FocusNode();
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -61,6 +63,10 @@ class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
 
   @override
   Widget build(BuildContext context) {
+    // Nav ops `Search along route` row pulls focus here via the nonce.
+    ref.listen<int>(searchFieldFocusNonceProvider, (_, _) {
+      if (mounted) _focus.requestFocus();
+    });
     final user = ref.watch(authStateProvider).value;
     final initial =
         (user?.displayName?.trim().isNotEmpty ?? false
@@ -92,6 +98,7 @@ class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
             ),
             Expanded(
               child: TextField(
+                focusNode: _focus,
                 decoration: const InputDecoration(
                   labelText: 'Search here',
                   hintText: 'Search here',
