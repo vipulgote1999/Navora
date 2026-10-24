@@ -142,6 +142,50 @@ class MockTripDataSource implements TripRepository {
   }
 
   @override
+  Future<void> leaveTrip(String tripId, {required String uid}) async {
+    final trip = trips[tripId];
+    if (trip == null) {
+      throw StateError('No trip with id $tripId.');
+    }
+    final members = _members[tripId];
+    // Idempotent: leaving a trip you are not in is a no-op.
+    if (members == null || members.remove(uid) == null) return;
+    // Host hand-off keeps the trip usable: the earliest remaining member
+    // becomes host (mirrors the Firestore transaction rule).
+    if (uid == trip.hostUid && members.isNotEmpty) {
+      final nextHostUid = members.keys.first;
+      final next = members[nextHostUid]!;
+      members[nextHostUid] = Member(
+        uid: next.uid,
+        displayName: next.displayName,
+        role: MemberRole.host,
+        vehicleType: next.vehicleType,
+        vehicleLabel: next.vehicleLabel,
+      );
+      trips[tripId] = Trip(
+        id: trip.id,
+        name: trip.name,
+        origin: trip.origin,
+        destination: trip.destination,
+        status: trip.status,
+        hostUid: nextHostUid,
+        joinCode: trip.joinCode,
+        maxParticipants: trip.maxParticipants,
+        createdAt: trip.createdAt,
+      );
+    }
+    _emit();
+  }
+
+  @override
+  Future<Trip?> findTripByCode(String code) async {
+    final normalized = code.trim().toUpperCase();
+    final tripId = joinCodes[normalized];
+    if (tripId == null) return null;
+    return trips[tripId];
+  }
+
+  @override
   Stream<Trip?> watchTrip(String tripId) async* {
     yield trips[tripId];
   }

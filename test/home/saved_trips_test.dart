@@ -73,4 +73,24 @@ void main() {
     await loadSavedTripIds(ref3);
     expect(c3.read(savedTripIdsProvider), isNot(contains('t1')));
   });
+
+  testWidgets('toggleSavedTrip keeps save order and persists it', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final ref = await _widgetRef(t, c);
+    await loadSavedTripIds(ref);
+
+    // Saved later = appended, so the list is ordered by save time.
+    await toggleSavedTrip(ref, 't2');
+    await toggleSavedTrip(ref, 't1');
+    expect(c.read(savedTripIdsProvider), ['t2', 't1']);
+
+    // A fresh container reloads the same save order (not alphabetical).
+    final c2 = ProviderContainer();
+    addTearDown(c2.dispose);
+    final ref2 = await _widgetRef(t, c2);
+    await loadSavedTripIds(ref2);
+    expect(c2.read(savedTripIdsProvider), ['t2', 't1']);
+  });
 }

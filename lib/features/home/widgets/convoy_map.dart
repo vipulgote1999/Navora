@@ -4,8 +4,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
+import 'package:navora/features/home/map/camera_fit.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/home/places/places_repository.dart';
@@ -34,8 +36,31 @@ LatLng memberOffset(String uid, int index) => LatLng(
 /// Drive-mode tilt in degrees (MapLibre pitch).
 const double _driveTilt = 60.0;
 
-/// Route lines arrive in Task 4b; until then the canvas shows camera +
-/// markers only.
+/// Side gutter kept clear when framing a loaded route.
+const double _fitSideInset = 24;
+
+/// Top chrome kept clear when framing a route in explore mode: search bar +
+/// assist chips.
+const double _fitExploreTopInset = 120;
+
+/// Top chrome kept clear when framing a route while guiding: the taller
+/// maneuver banner.
+const double _fitNavTopInset = 160;
+
+/// Sheet peek fractions mirroring [TripVibeSheet]'s `initialChildSize`
+/// (0.22 explore, 0.32 while navigating) — the framed route must stay above
+/// the sheet.
+const double _exploreSheetPeekFraction = 0.22;
+const double _navSheetPeekFraction = 0.32;
+
+/// Last route-frame request (W0-1): the bounds the camera framed plus the
+/// exact polyline they came from.
+///
+/// Written by [ConvoyMap] once per route signature — never per position tick
+/// (audit §6.7). Production also animates the native camera from it; in
+/// widget tests (placeholder canvas, no MapLibre view) this provider is the
+/// observable seam proving the frame request happened with all route points.
+final routeFitProvider = StateProvider<RouteFit?>((ref) => null);
 
 ml.LatLng _mlLatLng(LatLng p) => ml.LatLng(p.latitude, p.longitude);
 
@@ -255,6 +280,9 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   /// map to their route) for tap-to-select via `onLineTapped`.
   final Map<String, int> _lineRoutes = {};
   String _linesKey = '';
+
+  /// Route signature of the last camera frame (see [_maybeFrameRoute]).
+  String _fitKey = '';
   bool _esriAdded = false;
 
   /// Last logged sync signature (change-only evidence logging).
@@ -404,6 +432,103 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       _driveTilt,
     ));
     _lastSentTarget = me;
+  }
+
+  /// Frames the freshly loaded route once per route signature (W0-1).
+  ///
+  /// Called from the build post-frame hook — the same place [_syncSymbols]
+  /// is scheduled — so it also covers a route that was already loaded before
+  /// this widget mounted (e.g. returning to Explore). The signature guard
+  /// makes it a no-op for position ticks and style switches.
+  void _maybeFrameRoute() {
+    if (!mounted) return;
+    final routes = ref.read(routesProvider).value ?? const <TripRoute>[];
+    if (routes.isEmpty) return;
+    final selected =
+        ref.read(selectedRouteIndexProvider).clamp(0, routes.length - 1);
+    final route = routes[selected];
+    if (route.points.length < 2) return;
+    final key = _routeFitKey(routes, selected);
+    if (key == _fitKey) return;
+    _fitKey = key;
+
+    final points = [for (final p in route.points) _mlLatLng(p)];
+    final viewport = MediaQuery.sizeOf(context);
+    final padding = _fitPadding(viewport);
+    final bounds = fitBoundsFor(points, viewport: viewport, padding: padding);
+    if (bounds == null) return;
+    // Recorded even on the placeholder canvas: this is the test seam and the
+    // single source for the animated camera in production.
+    ref.read(routeFitProvider.notifier).state =
+        RouteFit(bounds: bounds, points: points);
+    unawaited(_animateToBounds(bounds, padding));
+  }
+
+  /// Identity of the currently framed route.
+  ///
+  /// Sample-based on purpose: hashing a 2k-vertex polyline per position tick
+  /// would reintroduce the per-frame cost the audit warns about. A refetch
+  /// that changes the route changes at least the count/totals/anchor points.
+  String _routeFitKey(List<TripRoute> routes, int selected) {
+    final route = routes[selected];
+    final points = route.points;
+    final first = points.first;
+    final middle = points[points.length ~/ 2];
+    final last = points.last;
+    String at(LatLng p) =>
+        '${p.latitude.toStringAsFixed(5)},${p.longitude.toStringAsFixed(5)}';
+    return [
+      routes.length,
+      selected,
+      points.length,
+      route.distanceM.toStringAsFixed(1),
+      route.durationS.toStringAsFixed(1),
+      at(first),
+      at(middle),
+      at(last),
+    ].join(':');
+  }
+
+  /// Padding around a framed route: side gutters, top chrome and the bottom
+  /// sheet's peek (the offset replaces the old magic `384`).
+  EdgeInsets _fitPadding(Size viewport) {
+    final navigating = ref.read(navigatingProvider);
+    final peek = navigating ? _navSheetPeekFraction : _exploreSheetPeekFraction;
+    return EdgeInsets.fromLTRB(
+      _fitSideInset,
+      navigating ? _fitNavTopInset : _fitExploreTopInset,
+      _fitSideInset,
+      recenterBottomInset(peek, viewport.height),
+    );
+  }
+
+  /// Animates the native camera to [bounds] with [padding] insets.
+  ///
+  /// No-op on the placeholder canvas (no controller). Never throws: a
+  /// detached controller/offline style keeps the previous camera.
+  Future<void> _animateToBounds(
+    ml.LatLngBounds bounds,
+    EdgeInsets padding,
+  ) async {
+    final c = _ml;
+    if (c == null) return;
+    _progMove = true;
+    try {
+      await c.animateCamera(
+        ml.CameraUpdate.newLatLngBounds(
+          bounds,
+          left: padding.left,
+          top: padding.top,
+          right: padding.right,
+          bottom: padding.bottom,
+        ),
+        duration: const Duration(milliseconds: 450),
+      );
+    } catch (_) {
+      // Controller detached or style torn down: keep the current camera.
+    } finally {
+      _progMove = false;
+    }
   }
 
   void _onCameraMove(ml.CameraPosition pos) {
@@ -740,8 +865,7 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   /// Reconciles route polylines as MapLibre lines.
   ///
   /// Selected route in Google blue on top, alternates gray beneath —
-  /// Maps-style. Rebuilds only when the route signature changes; the
-  /// legacy `activeRouteProvider` stack draws the same blue line. No-op
+  /// Maps-style. Rebuilds only when the route signature changes. No-op
   /// until the style loads.
   Future<void> _syncLines() async {
     final c = _ml;
@@ -751,9 +875,8 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     final sel = routes.isEmpty
         ? null
         : routes[selected.clamp(0, routes.length - 1)];
-    final activeRoute = ref.read(activeRouteProvider);
     final key =
-        '${routes.length}:$selected:${sel?.points.length ?? 0}:${activeRoute?.points.length ?? 0}';
+        '${routes.length}:$selected:${sel?.points.length ?? 0}';
     if (key == _linesKey) return;
     _linesKey = key;
     try {
@@ -774,10 +897,7 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
         _altLines.add(line);
         _lineRoutes[line.id] = i;
       }
-      final List<LatLng>? mainPoints = sel?.points ??
-          ((activeRoute?.points.length ?? 0) >= 2
-              ? activeRoute!.points
-              : null);
+      final List<LatLng>? mainPoints = sel?.points;
       if (mainPoints != null && mainPoints.length >= 2) {
         final geometry = [for (final p in mainPoints) _mlLatLng(p)];
         // White casing under the blue line (Google Maps look).
@@ -1016,7 +1136,10 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     ref.watch(drivingAvatarProvider);
     final liveSel = ref.watch(selectedTripIdProvider);
     if (liveSel != null) ref.watch(livePositionsProvider(liveSel));
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbols());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeFrameRoute();
+      unawaited(_syncSymbols());
+    });
 
     final map = native
         ? ml.MapLibreMap(

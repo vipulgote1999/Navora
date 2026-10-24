@@ -4,8 +4,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
 
-import 'route_models.dart';
 import 'drive_simulator.dart';
+import 'route_models.dart';
 import 'routing_repository.dart';
 
 /// On-device mock drive (see `drive_simulator.dart`). Same instance per
@@ -32,7 +32,8 @@ final routeDestinationProvider = StateProvider<LatLng?>((ref) => null);
 final navigatingProvider = StateProvider<bool>((ref) => false);
 
 /// Index into [routesProvider] selected by the user (Maps gray-line pick
-/// via route-option cards). Clamped by readers; reset on new endpoints.
+/// via route-option cards). Clamped on every [routesProvider] emission (see
+/// the listener there) and by every reader; reset on new endpoints.
 final selectedRouteIndexProvider = StateProvider<int>((ref) => 0);
 
 /// Last auto-reroute time. Guards the deviation listener so a drifting
@@ -50,18 +51,24 @@ final arrivalAskedForProvider = StateProvider<LatLng?>((ref) => null);
 
 /// Active travel mode for the route card tabs (Task 5). Drive/bike/foot
 /// only — transit is out of scope (no free GTFS wiring).
+///
+/// Changes here re-run [routesProvider] (the single source for the map +
+/// guidance) but NOT [modeEtasProvider], which caches one request per mode.
 final routeModeProvider = StateProvider<RouteMode>((ref) => RouteMode.drive);
 
 /// Honest route prefs (Task 5): the OSRM car profile cannot enforce
 /// avoid-tolls/avoid-highways, so when true NO `exclude=motorway` is sent —
 /// the sheet shows a `Filtered locally — coming soon` note instead of
 /// silently claiming filtered routing. Default false.
+///
+/// W2-3 revives Valhalla for this path (OSRM cannot express `exclude`);
+/// until then these stay honest toggles.
 final avoidTollsProvider = StateProvider<bool>((ref) => false);
 final avoidHighwaysProvider = StateProvider<bool>((ref) => false);
 
 /// Intermediate stops (Task 5, max 3), inserted between origin and
-/// destination by [RoutingRepository.fetchRoutes]. Written by the sheet's
-/// `Add stops` control from the current search focus; cleared by
+/// destination by [RoutingRepository.fetchRoutesForMode]. Written by the
+/// sheet's `Add stops` control from the current search focus; cleared by
 /// [setRouteEndpoints]/[clearRoute] (new endpoints invalidate old stops).
 final waypointsProvider = StateProvider<List<LatLng>>((ref) => const []);
 
@@ -98,6 +105,10 @@ void removeWaypoint(WidgetRef ref, int index) {
 ///
 /// Empty while either endpoint is unset or the fetch fails (offline,
 /// rate-limited, no route) — consumers render the no-route state.
+///
+/// The single source for the map line, the sheet option cards and guidance;
+/// [modeEtasProvider] is the separate per-mode ETA fetch (it must not reuse
+/// this value — that was the mode-blind Drive ETA bug).
 final routesProvider = FutureProvider<List<TripRoute>>((ref) async {
   final origin = ref.watch(routeOriginProvider);
   final destination = ref.watch(routeDestinationProvider);
@@ -112,54 +123,132 @@ final routesProvider = FutureProvider<List<TripRoute>>((ref) async {
       );
 });
 
-/// Per-mode first-route ETAs for the mode tabs (Task 5, parallel fetch).
+/// Clamps [selectedRouteIndexProvider] on every [routesProvider] emission.
 ///
-/// The drive ETA is NOT refetched here: it reuses the first route from
-/// [routesProvider] (the preview already fires one drive request, and the
-/// fair-use servers tolerate ~1 req/sec — a duplicate drive fetch would
-/// double preview traffic). Only bike/foot fetch in parallel; a null value
-/// means that mode failed — tabs fall back to the bare mode name. Empty
-/// while endpoints are unset. Never throws (each mode degrades
-/// independently).
+/// A refetch can return fewer alternates than the stored index (audit §6.1),
+/// so the shared selection itself must stay in range; every reader also
+/// clamps defensively. [routeProvider] watches this guard, which means any
+/// route consumer arms it — and the "on every emission" hook is a listener
+/// (outside build), never a write during build.
+final routeIndexGuardProvider = Provider<void>((ref) {
+  ref.listen<AsyncValue<List<TripRoute>>>(routesProvider, (_, next) {
+    final routes = next.value ?? const <TripRoute>[];
+    final maxIndex = routes.isEmpty ? 0 : routes.length - 1;
+    final selected = ref.read(selectedRouteIndexProvider);
+    final clamped =
+        selected < 0 ? 0 : (selected > maxIndex ? maxIndex : selected);
+    if (clamped != selected) {
+      ref.read(selectedRouteIndexProvider.notifier).state = clamped;
+    }
+  });
+});
+
+/// Stable identity of one route request (endpoints + ordered waypoints).
+///
+/// Pure: used by [ModeEtaCache] to invalidate cached per-mode ETAs exactly
+/// when the requested route changes (mode is deliberately NOT part of it —
+/// flipping tabs must not refetch a mode that already resolved).
+String routeRequestSignature(
+  LatLng origin,
+  LatLng destination,
+  List<LatLng> waypoints,
+) {
+  String point(LatLng p) =>
+      '${p.latitude.toStringAsFixed(6)},${p.longitude.toStringAsFixed(6)}';
+  return [origin, ...waypoints, destination].map(point).join(';');
+}
+
+/// Per-mode first-route ETA cache (one request per mode per route request).
+///
+/// [modeEtasProvider] used to reuse `routesProvider.first` for Drive, which
+/// follows the ACTIVE mode — with Bike selected, the Drive tab showed bike's
+/// ETA (audit §5.1). Now every mode owns an independent request, cached until
+/// the requested route changes, so the tabs cost at most 3 requests per
+/// endpoint change and none on a tab flip.
+class ModeEtaCache {
+  String? _signature;
+  final Map<RouteMode, Future<TripRoute?>> _byMode = {};
+
+  /// ETAs for the current request signature, fetching only modes that have
+  /// no in-flight/resolved request yet. Never throws: a failed mode is null.
+  Future<Map<RouteMode, TripRoute?>> etasFor({
+    required RoutingRepository repo,
+    required LatLng origin,
+    required LatLng destination,
+    List<LatLng> waypoints = const [],
+  }) async {
+    final signature = routeRequestSignature(origin, destination, waypoints);
+    if (signature != _signature) {
+      _signature = signature;
+      _byMode.clear();
+    }
+    // Kick every mode off before awaiting any of them (discarded futures
+    // still run; the previous bug fired bike+foot in parallel and the drive
+    // request is independent too).
+    final pending = <RouteMode, Future<TripRoute?>>{
+      for (final mode in RouteMode.values)
+        mode: _byMode.putIfAbsent(
+          mode,
+          () => _firstRouteFor(
+            repo: repo,
+            mode: mode,
+            origin: origin,
+            destination: destination,
+            waypoints: waypoints,
+          ),
+        ),
+    };
+    final etas = <RouteMode, TripRoute?>{};
+    for (final entry in pending.entries) {
+      etas[entry.key] = await entry.value;
+    }
+    return etas;
+  }
+
+  /// One independent request per mode; null on empty/failure (never throws).
+  Future<TripRoute?> _firstRouteFor({
+    required RoutingRepository repo,
+    required RouteMode mode,
+    required LatLng origin,
+    required LatLng destination,
+    required List<LatLng> waypoints,
+  }) async {
+    try {
+      final routes = await repo.fetchRoutesForMode(
+        origin: origin,
+        destination: destination,
+        mode: mode,
+        waypoints: waypoints,
+      );
+      return routes.isEmpty ? null : routes.first;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Cache instance shared by [modeEtasProvider] for the app's lifetime.
+final modeEtaCacheProvider = Provider<ModeEtaCache>((ref) => ModeEtaCache());
+
+/// Per-mode first-route ETAs for the mode tabs (Task 5).
+///
+/// Drive/bike/foot each come from their OWN request (cached per mode — see
+/// [ModeEtaCache]). Deliberately does NOT watch [routeModeProvider]: the tabs
+/// must show independent ETAs and a mode flip must not refetch them.
+/// Empty while endpoints are unset; a mode whose request failed is null —
+/// its tab falls back to the bare mode name. Never throws.
 final modeEtasProvider =
     FutureProvider<Map<RouteMode, TripRoute?>>((ref) async {
   final origin = ref.watch(routeOriginProvider);
   final destination = ref.watch(routeDestinationProvider);
   if (origin == null || destination == null) return const {};
   final waypoints = ref.watch(waypointsProvider);
-  final repo = ref.watch(routingRepositoryProvider);
-  // Drive first: shared with the preview, never a second drive request.
-  TripRoute? drive;
-  try {
-    final routes = await ref.watch(routesProvider.future);
-    if (routes.isNotEmpty) drive = routes.first;
-  } catch (_) {
-    drive = null;
-  }
-  try {
-    final results = await Future.wait(
-      [RouteMode.bike, RouteMode.foot].map((mode) async {
-        try {
-          final routes = await repo.fetchRoutesForMode(
-            origin: origin,
-            destination: destination,
-            mode: mode,
-            waypoints: waypoints,
-          );
-          return routes.isEmpty ? null : routes.first;
-        } catch (_) {
-          return null;
-        }
-      }),
-    );
-    return {
-      RouteMode.drive: drive,
-      RouteMode.bike: results[0],
-      RouteMode.foot: results[1],
-    };
-  } catch (_) {
-    return {RouteMode.drive: drive};
-  }
+  return ref.watch(modeEtaCacheProvider).etasFor(
+        repo: ref.watch(routingRepositoryProvider),
+        origin: origin,
+        destination: destination,
+        waypoints: waypoints,
+      );
 });
 
 /// Currently selected route (see [selectedRouteIndexProvider]).
@@ -168,6 +257,8 @@ final modeEtasProvider =
 /// Kept (rather than reading [routesProvider] everywhere) so the map and
 /// sheet share one selection.
 final routeProvider = FutureProvider<TripRoute?>((ref) async {
+  // Arms the index guard (clamp on every routes emission, audit §6.1).
+  ref.watch(routeIndexGuardProvider);
   final routes = await ref.watch(routesProvider.future);
   if (routes.isEmpty) return null;
   final selected = ref.watch(selectedRouteIndexProvider);
@@ -215,55 +306,4 @@ void exitNavigation(WidgetRef ref) {
   ref.read(selectedTripIdProvider.notifier).state = null;
   clearRoute(ref);
   ref.read(mapFollowModeProvider.notifier).state = FollowMode.none;
-}
-
-
-/// Currently displayed route. Null when no route is active.
-final activeRouteProvider = StateProvider<RouteResult?>((ref) => null);
-
-/// True while [fetchRoute] is in flight.
-final routeLoadingProvider = StateProvider<bool>((ref) => false);
-
-/// Last route failure message. Null when no failure is pending.
-final routeErrorProvider = StateProvider<String?>((ref) => null);
-
-/// Fetches a route from [from] to [to] and publishes it to the route state.
-///
-/// Sets loading true / error null, calls [repo] (a [RoutingRepository] when
-/// omitted), then sets [activeRouteProvider] on success or a failure message
-/// on null/exception. Never throws.
-Future<void> fetchRoute(
-  Ref ref,
-  RoutePoint from,
-  RoutePoint to, {
-  RoutingRepository? repo,
-}) async {
-  ref.read(routeLoadingProvider.notifier).state = true;
-  ref.read(routeErrorProvider.notifier).state = null;
-  try {
-    final RoutingRepository repository = repo ?? RoutingRepository();
-    final RouteResult? result =
-        await repository.getRoute(from: from, to: to);
-    if (result == null) {
-      ref.read(routeErrorProvider.notifier).state =
-          "Couldn't load route — check connection";
-    } else {
-      ref.read(activeRouteProvider.notifier).state = result;
-    }
-  } catch (_) {
-    ref.read(routeErrorProvider.notifier).state =
-        "Couldn't load route — check connection";
-  } finally {
-    ref.read(routeLoadingProvider.notifier).state = false;
-  }
-}
-
-/// Human-readable route formatting helpers.
-abstract class RouteFormat {
-  /// Formats [meters]: below 1 km as rounded metres (`350 m`), else
-  /// kilometres with one decimal (`2.3 km`).
-  static String distance(double meters) {
-    if (meters < 1000) return '${meters.round()} m';
-    return '${(meters / 1000).toStringAsFixed(1)} km';
-  }
 }

@@ -76,3 +76,22 @@ Declare Android Auto navigation in Play Console, add privacy policy covering
 background location + Firebase trip sharing, complete Data Safety, attach DHU
 video + test account, expect 1–3 week navigation-category review.
 Keep "Open in Google Maps" fallback until approval lands.
+
+## 7. Distribution constraint — F-Droid vs Google Play (parity row `aa.store_gate`)
+
+Android Auto availability is gated on installation from **Google Play**:
+
+- Google's Android Auto distribution policy requires the app to be published on
+  Play and declared there (App category → "Android Auto" / navigation). Only
+  Play-installed builds are surfaced by the car host's app launcher.
+- **F-Droid (or any sideloaded) build must not claim Android Auto support.** It
+  ships the phone app only; the Car App Service declares a `navigation` app but
+  the head unit will not list a non-Play build. This is a distribution rule, not
+  a Navora bug — do not "fix" it by requesting extra car permissions.
+- Development is unaffected: the Desktop Head Unit (DHU) exercises the car
+  service from a locally built debug APK (§5), so behaviour stays testable
+  without a Play release.
+- Consequence for the project: the Play build is the Android Auto deliverable;
+  the F-Droid build is the phone-only, fully free/offline-friendly deliverable.
+  Release notes and store listings must state this difference (the parity matrix
+  row `aa.store_gate` is about documenting the constraint, not removing AA).

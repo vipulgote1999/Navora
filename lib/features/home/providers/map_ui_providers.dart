@@ -116,9 +116,10 @@ const defaultMapZoom = 14.0;
 /// Prefs key for the locally saved trip ids (string list).
 const savedTripIdsKey = 'tripmesh_saved_ids';
 
-/// Ids of trips the user saved. Hydrated once from prefs in
+/// Ids of trips the user saved, oldest save first (list order = save time,
+/// so the saved-trips screen can order by it). Hydrated once from prefs in
 /// [MapShell.initState]; failures fall back to in-memory only, never throw.
-final savedTripIdsProvider = StateProvider<Set<String>>((ref) => <String>{});
+final savedTripIdsProvider = StateProvider<List<String>>((ref) => <String>[]);
 
 /// Exact system-share text for [trip].
 String shareTextFor(Trip trip) =>
@@ -131,7 +132,9 @@ Future<void> loadSavedTripIds(WidgetRef ref) async {
     final prefs = await SharedPreferences.getInstance();
     final ids = prefs.getStringList(savedTripIdsKey);
     if (ids != null) {
-      ref.read(savedTripIdsProvider.notifier).state = ids.toSet();
+      // Preserve persisted save order (millisecond ordering across restarts
+      // is not stored; insertion order is the honest equivalent).
+      ref.read(savedTripIdsProvider.notifier).state = ids;
     }
   } catch (_) {
     // Offline/corrupt prefs: stay in-memory only, never throw.
@@ -140,16 +143,15 @@ Future<void> loadSavedTripIds(WidgetRef ref) async {
 
 /// Toggles [id] in [savedTripIdsProvider] and persists. Silent on failure.
 Future<void> toggleSavedTrip(WidgetRef ref, String id) async {
-  final current = Set<String>.from(ref.read(savedTripIdsProvider));
-  if (current.contains(id)) {
-    current.remove(id);
-  } else {
-    current.add(id);
-  }
+  // List, not Set: append order carries the save time so
+  // [SavedTripsScreen] can order by it. (Lists persisted before W0-4 were
+  // alphabetical; they still load, and re-saving appends in save order.)
+  final current = List<String>.from(ref.read(savedTripIdsProvider));
+  if (!current.remove(id)) current.add(id);
   ref.read(savedTripIdsProvider.notifier).state = current;
   try {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(savedTripIdsKey, current.toList()..sort());
+    await prefs.setStringList(savedTripIdsKey, current);
   } catch (_) {
     // Persist failed: in-memory state still updated, never throw.
   }

@@ -42,7 +42,9 @@ dependencies:
   qr_flutter: ^4.1.0
   http: ^1.2.0
   url_launcher: ^6.3.3
-  flutter_map: ^6.1.0
+  # latlong2 stays: it backs the app's route/map coordinate models
+  # (convoy_map, route_models, routing_repository, drive_camera, ...).
+  # flutter_map was removed in W0-1 — MapLibre is the only map stack.
   latlong2: ^0.9.1
   geolocator: ^13.0.1
   share_plus: ^10.0.0

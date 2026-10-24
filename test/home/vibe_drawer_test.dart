@@ -1,11 +1,42 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/trip_drawer.dart';
 import 'package:navora/features/home/widgets/trip_nav_bar.dart';
 import 'package:navora/features/home/widgets/trip_vibe_sheet.dart';
+import 'package:navora/features/trips/data/mock_trip_datasource.dart';
+import 'package:navora/features/trips/providers/trip_providers.dart';
+import 'package:navora/features/trips/ui/create_trip_screen.dart';
+import 'package:navora/features/trips/ui/join_trip_screen.dart';
+import 'package:navora/features/trips/ui/saved_trips_screen.dart';
+import 'package:navora/features/trips/ui/trip_share_card.dart';
+
+/// Pumps the app shell's drawer and opens it, with an optional seeded trip
+/// repository (the mock data source the drawer lists from).
+Future<ProviderContainer> _pumpDrawer(
+  WidgetTester t, {
+  MockTripDataSource? repo,
+}) async {
+  final container = ProviderContainer(
+    overrides: [
+      if (repo != null) tripRepositoryProvider.overrideWithValue(repo),
+    ],
+  );
+  addTearDown(container.dispose);
+  await t.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: Scaffold(drawer: TripDrawer())),
+    ),
+  );
+  await t.pump();
+  t.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+  await t.pumpAndSettle();
+  return container;
+}
 
 void main() {
   testWidgets('empty trips shows empty-state + drawer lists TripCards', (
@@ -88,5 +119,112 @@ void main() {
     expect(find.text('Create trip'), findsOneWidget);
     expect(find.text('Join trip'), findsOneWidget);
     expect(find.text('Recent trips'), findsOneWidget);
+    expect(find.text('Saved trips'), findsOneWidget);
+  });
+
+  testWidgets('drawer Create trip opens the real create screen', (t) async {
+    await _pumpDrawer(t);
+    await t.tap(find.text('Create trip'));
+    await t.pumpAndSettle();
+    expect(find.byType(CreateTripScreen), findsOneWidget);
+    expect(find.byKey(const Key('create-trip-name')), findsOneWidget);
+  });
+
+  testWidgets('drawer Join trip opens the real join screen', (t) async {
+    await _pumpDrawer(t);
+    await t.tap(find.text('Join trip'));
+    await t.pumpAndSettle();
+    expect(find.byType(JoinTripScreen), findsOneWidget);
+    expect(find.byKey(const Key('join-trip-code')), findsOneWidget);
+  });
+
+  testWidgets('drawer Saved trips opens the saved-trips screen', (t) async {
+    await _pumpDrawer(t);
+    await t.tap(find.text('Saved trips'));
+    await t.pumpAndSettle();
+    expect(find.byType(SavedTripsScreen), findsOneWidget);
+  });
+
+  testWidgets('drawer share action opens the QR share card', (t) async {
+    final repo = MockTripDataSource(joinCodeGenerator: () => 'TRIP-AB12');
+    final trip = await repo.createTrip(
+      name: 'Weekend Ride',
+      origin: 'Pune',
+      destination: 'Lonavala',
+      hostUid: 'mock-uid',
+    );
+    await _pumpDrawer(t, repo: repo);
+
+    final share = find.bySemanticsLabel('Share trip ${trip.name}');
+    expect(share, findsOneWidget);
+    await t.tap(share);
+    await t.pumpAndSettle();
+
+    expect(find.byType(TripShareCard), findsOneWidget);
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(find.text('navora://join/TRIP-AB12'), findsOneWidget);
+  });
+
+  testWidgets('drawer leave action removes membership', (t) async {
+    final repo = MockTripDataSource(joinCodeGenerator: () => 'TRIP-AB12');
+    final trip = await repo.createTrip(
+      name: 'Weekend Ride',
+      origin: 'Pune',
+      destination: 'Lonavala',
+      hostUid: 'mock-uid',
+    );
+    await _pumpDrawer(t, repo: repo);
+
+    await t.ensureVisible(find.text('Leave trip'));
+    await t.tap(find.text('Leave trip'));
+    await t.pumpAndSettle();
+
+    expect(repo.membersFor(trip.id), isEmpty);
+    expect(find.text('Left trip'), findsOneWidget);
+  });
+
+  testWidgets('drawer privacy pause toggles and exposes semantics', (t) async {
+    final repo = MockTripDataSource(joinCodeGenerator: () => 'TRIP-AB12');
+    final trip = await repo.createTrip(
+      name: 'Weekend Ride',
+      origin: 'Pune',
+      destination: 'Lonavala',
+      hostUid: 'mock-uid',
+    );
+    final c = await _pumpDrawer(t, repo: repo);
+
+    expect(find.bySemanticsLabel('Privacy pause'), findsOneWidget);
+    await t.ensureVisible(find.text('Privacy pause'));
+    await t.tap(find.text('Privacy pause'));
+    await t.pumpAndSettle();
+
+    expect(c.read(pausedSharingTripIdsProvider), contains(trip.id));
+    expect(find.text('Sharing paused'), findsOneWidget);
+
+    await t.tap(find.text('Sharing paused'));
+    await t.pumpAndSettle();
+    expect(c.read(pausedSharingTripIdsProvider), isEmpty);
+  });
+
+  testWidgets('drawer save action lists the trip on the saved-trips screen',
+      (t) async {
+    final repo = MockTripDataSource(joinCodeGenerator: () => 'TRIP-AB12');
+    await repo.createTrip(
+      name: 'Weekend Ride',
+      origin: 'Pune',
+      destination: 'Lonavala',
+      hostUid: 'mock-uid',
+    );
+    await _pumpDrawer(t, repo: repo);
+
+    expect(find.bySemanticsLabel('Save trip'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('Save trip'));
+    await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('Unsave trip'), findsOneWidget);
+
+    await t.tap(find.text('Saved trips'));
+    await t.pumpAndSettle();
+    expect(find.byType(SavedTripsScreen), findsOneWidget);
+    expect(find.text('Weekend Ride'), findsOneWidget);
   });
 }

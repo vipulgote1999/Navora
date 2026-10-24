@@ -231,9 +231,12 @@ void main() {
       expect(ref.read(waypointsProvider), isEmpty);
     });
 
-    test('modeEtasProvider reuses the preview drive fetch', () async {
-      // Fair-use: the preview (routesProvider) already fires one drive
-      // request — modeEtas must NOT fire a second. Bike/foot fetch once each.
+    test('modeEtasProvider fetches each mode independently, then caches',
+        () async {
+      // Regression guard (W0-1, audit §5.1): the Drive tab must come from its
+      // OWN request, never from the active-mode preview — that reuse is what
+      // made the Drive ETA follow Bike/Foot. The preview still adds one drive
+      // request (routesProvider follows the mode); bike/foot fetch once each.
       // Both providers are read, exactly like the preview sheet watches both.
       final repo = _CountingRepo();
       final container = ProviderContainer(
@@ -252,7 +255,13 @@ void main() {
       expect(etas[RouteMode.drive], isNotNull);
       expect(etas[RouteMode.bike], isNotNull);
       expect(etas[RouteMode.foot], isNotNull);
-      expect(repo.counts[RouteMode.drive], 1);
+      // Preview drive + independent Drive-tab ETA; one request per other mode.
+      expect(repo.counts[RouteMode.drive], 2);
+      expect(repo.counts[RouteMode.bike], 1);
+      expect(repo.counts[RouteMode.foot], 1);
+      // Cached per mode: re-reading the ETAs (a tab flip) costs nothing.
+      await container.read(modeEtasProvider.future);
+      expect(repo.counts[RouteMode.drive], 2);
       expect(repo.counts[RouteMode.bike], 1);
       expect(repo.counts[RouteMode.foot], 1);
     });
@@ -363,8 +372,9 @@ class _SheetFakeRepo extends RoutingRepository {
   }) async => [_sheetRoute()];
 }
 
-/// Counts per-mode fetches so the no-duplicate-drive test can assert the
-/// preview drive request is reused (drive: 1, never 2).
+/// Counts per-mode fetches so the ETA-independence test can prove each mode
+/// has its own request (drive: preview + tab ETA; bike/foot: one each) and
+/// that a cached tab flip adds none.
 class _CountingRepo extends RoutingRepository {
   final counts = <RouteMode, int>{};
 

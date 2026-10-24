@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:navora/features/auth/providers/auth_providers.dart';
 import 'package:navora/features/home/home_screen.dart';
+import 'package:navora/features/home/map/camera_fit.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/tracking/location_permission.dart';
@@ -23,9 +24,10 @@ import 'package:navora/features/trips/providers/trip_providers.dart';
 import 'package:navora/shared/models/trip.dart';
 import 'package:navora/shared/widgets/trip_card.dart';
 
-/// Bottom offset lifting the guidance Re-center pill above the taller
-/// nav-mode ETA sheet + drive controls. Visual device check deferred.
-const guidanceRecenterBottomOffset = 384.0;
+/// Sheet peek fraction while guiding — mirrors [TripVibeSheet]'s
+/// `initialChildSize` (0.32 navigating). The Re-center pill's offset is
+/// derived from it via [recenterBottomInset] instead of a magic constant.
+const double _navSheetPeekFraction = 0.32;
 
 /// Maps-home shell: drawer + bottom nav over a [ConvoyMap] stack.
 /// Index 0 (Explore) is the bare map stack. Index 1 (You) overlays the
@@ -180,8 +182,6 @@ class _MapShellState extends ConsumerState<MapShell>
                     ),
                     const SizedBox(height: 8),
                     const _SearchResultsDropdown(),
-                    const NavBanner(),
-                    const _RouteErrorLine(),
                     const AssistChips(),
                   ],
                   if (navIndex == 1) const Expanded(child: YouTripsOverlay()),
@@ -207,11 +207,14 @@ class _MapShellState extends ConsumerState<MapShell>
             // controls once panned away (self-hiding in explore mode
             // and while following).
             if (navigating)
-              const Positioned(
+              Positioned(
                 left: 0,
                 right: 0,
-                bottom: guidanceRecenterBottomOffset,
-                child: Center(child: GuidanceRecenterPill()),
+                bottom: recenterBottomInset(
+                  _navSheetPeekFraction,
+                  MediaQuery.sizeOf(context).height,
+                ),
+                child: const Center(child: GuidanceRecenterPill()),
               ),
             // Google Maps: no layer switcher while guiding.
             if (!navigating)
@@ -295,45 +298,6 @@ class _SearchResultsDropdown extends ConsumerWidget {
                     );
                   },
                 ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Inline route-failure line under the nav banner.
-///
-/// Visible only while [routeErrorProvider] is set — a failed re-route must
-/// not silently leave a stale route on screen with no error visible. The
-/// close button dismisses it; [fetchRoute] also clears it when a new fetch
-/// starts.
-class _RouteErrorLine extends ConsumerWidget {
-  const _RouteErrorLine();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final error = ref.watch(routeErrorProvider);
-    if (error == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            children: [
-              Expanded(child: Text(error)),
-              IconButton(
-                icon: const Icon(Icons.close),
-                tooltip: 'Dismiss route error',
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                ),
-                onPressed: () {
-                  ref.read(routeErrorProvider.notifier).state = null;
-                },
-              ),
-            ],
-          ),
         ),
       ),
     );

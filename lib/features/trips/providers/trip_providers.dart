@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
+import '../../auth/providers/auth_providers.dart';
 import '../../../shared/models/live_position.dart';
 import '../../../shared/models/member.dart';
 import '../../../shared/models/trip.dart';
@@ -18,6 +19,22 @@ final demoRepositoryProvider =
 final tripRepositoryProvider = Provider<TripRepository>((ref) {
   return ref.watch(demoRepositoryProvider) ?? MockTripDataSource();
 });
+
+/// UID used for trip writes (create/join/leave). Signed-in user; falls back
+/// to the mock auth UID so mock/demo mode stays usable while signed out
+/// (the mock auth datasource signs in as `mock-uid`).
+final currentTripUidProvider = Provider<String>((ref) {
+  final user = ref.watch(authStateProvider).value;
+  return user?.uid ?? 'mock-uid';
+});
+
+/// Trip ids whose live-position sharing the local user paused for privacy.
+/// Local state today (mock `watchLive` yields no fixes); the P0-02 live
+/// writer must gate its writes on this set — the flag is real, the sharing
+/// it controls is still mock-backed.
+final pausedSharingTripIdsProvider = StateProvider<Set<String>>(
+  (ref) => <String>{},
+);
 
 /// All trips as a stream. Mock downcasts live only in this file (widgets must use the providers below) in
 /// non-test app code: non-mock repos fall back to an empty stream until a

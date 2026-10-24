@@ -1,29 +1,113 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:navora/features/auth/providers/auth_providers.dart';
-import 'package:navora/features/home/home_screen.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
+import 'package:navora/features/trips/ui/create_trip_screen.dart';
+import 'package:navora/features/trips/ui/join_trip_screen.dart';
+import 'package:navora/features/trips/ui/saved_trips_screen.dart';
+import 'package:navora/features/trips/ui/trip_share_card.dart';
 import 'package:navora/shared/models/trip.dart';
 import 'package:navora/shared/widgets/trip_card.dart';
 
-/// Drawer for the maps-home shell: auth line, Create/Join entry points,
-/// and the recent-trips list. Create/Join push the placeholder screens from
-/// [HomeScreen] ([CreateTripPlaceholderScreen]/[JoinTripPlaceholderScreen]);
-/// the recent-trips list mirrors the vibe sheet, filtered by
+/// Drawer for the maps-home shell: auth line, Create/Join entry points, the
+/// saved-trips entry, actions for the active trip (share/QR, save, leave,
+/// privacy pause) and the recent-trips list filtered by
 /// [searchQueryProvider] (name/origin/destination contains).
+///
+/// Create/Join push the real screens and select + save the returned trip, so
+/// a trip can be created, shared and re-opened from the UI (mock backend).
 class TripDrawer extends ConsumerWidget {
   const TripDrawer({super.key});
+
+  Trip? _tripById(List<Trip> trips, String? id) {
+    if (id == null) return null;
+    for (final trip in trips) {
+      if (trip.id == id) return trip;
+    }
+    return null;
+  }
+
+  /// Selects [id] and saves it so Saved trips can re-open it.
+  Future<void> _selectTrip(WidgetRef ref, String id) async {
+    ref.read(selectedTripIdProvider.notifier).state = id;
+    if (!ref.read(savedTripIdsProvider).contains(id)) {
+      await toggleSavedTrip(ref, id);
+    }
+  }
+
+  Future<void> _openCreate(BuildContext context, WidgetRef ref) async {
+    final id = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(builder: (_) => const CreateTripScreen()),
+    );
+    if (id == null || !context.mounted) return;
+    await _selectTrip(ref, id);
+    if (context.mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _openJoin(BuildContext context, WidgetRef ref) async {
+    final id = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(builder: (_) => const JoinTripScreen()),
+    );
+    if (id == null || !context.mounted) return;
+    await _selectTrip(ref, id);
+    if (context.mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _openSaved(BuildContext context, WidgetRef ref) async {
+    final id = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(builder: (_) => const SavedTripsScreen()),
+    );
+    if (id == null || !context.mounted) return;
+    await _selectTrip(ref, id);
+    if (context.mounted) Navigator.of(context).pop();
+  }
+
+  /// Toggles the local privacy-pause flag for [tripId] (gates the future
+  /// live-position writer; see [pausedSharingTripIdsProvider]).
+  void _toggleSharingPause(WidgetRef ref, String tripId) {
+    final next = Set<String>.from(ref.read(pausedSharingTripIdsProvider));
+    if (!next.remove(tripId)) next.add(tripId);
+    ref.read(pausedSharingTripIdsProvider.notifier).state = next;
+  }
+
+  Future<void> _leave(
+    BuildContext context,
+    WidgetRef ref,
+    String tripId,
+    String uid,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(tripRepositoryProvider).leaveTrip(tripId, uid: uid);
+      messenger.showSnackBar(const SnackBar(content: Text('Left trip')));
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text("Couldn't leave the trip")),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authStateProvider);
     final tripsAsync = ref.watch(watchTripsProvider);
-    // Loading shows the same empty text as no-trips; error shows retry.
     final allTrips = tripsAsync.value ?? const <Trip>[];
     final memberCounts = ref.watch(tripMemberCountsProvider);
     final trips = filterTripsByQuery(allTrips, ref.watch(searchQueryProvider));
     final user = authState.value;
+    final uid = ref.watch(currentTripUidProvider);
+    // ONE stable family watch for the membership lookups below.
+    final myTripIds = ref.watch(userTripIdsProvider(uid));
+    final active = _tripById(
+      allTrips,
+      activeTripId(allTrips, ref.watch(selectedTripIdProvider)),
+    );
+    final activeIsMember = active != null && myTripIds.contains(active.id);
+    final pausedIds = ref.watch(pausedSharingTripIdsProvider);
+    final sharingPaused = active != null && pausedIds.contains(active.id);
+    final savedIds = ref.watch(savedTripIdsProvider);
+    final savedCount = savedIds.length;
 
     return Drawer(
       child: ListView(
@@ -39,11 +123,7 @@ class TripDrawer extends ConsumerWidget {
             style: FilledButton.styleFrom(
               minimumSize: const Size(double.infinity, 48),
             ),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const CreateTripPlaceholderScreen(),
-              ),
-            ),
+            onPressed: () => _openCreate(context, ref),
             child: const Text('Create trip'),
           ),
           const SizedBox(height: 8),
@@ -51,13 +131,114 @@ class TripDrawer extends ConsumerWidget {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(double.infinity, 48),
             ),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const JoinTripPlaceholderScreen(),
-              ),
-            ),
+            onPressed: () => _openJoin(context, ref),
             child: const Text('Join trip'),
           ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            key: const Key('drawer-saved-trips'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 48),
+            ),
+            onPressed: () => _openSaved(context, ref),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Saved trips'),
+                if (savedCount > 0) ...[
+                  const SizedBox(width: 6),
+                  Text('($savedCount)'),
+                ],
+              ],
+            ),
+          ),
+          if (active != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Trip actions',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text(
+              active.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Semantics(
+                  label: 'Share trip ${active.name}',
+                  button: true,
+                  child: IconButton(
+                    icon: const Icon(Icons.share_outlined),
+                    tooltip: 'Share trip',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    onPressed: () => showTripShareSheet(context, active),
+                  ),
+                ),
+                Semantics(
+                  label: savedIds.contains(active.id)
+                      ? 'Unsave trip'
+                      : 'Save trip',
+                  button: true,
+                  child: IconButton(
+                    icon: Icon(
+                      savedIds.contains(active.id)
+                          ? Icons.bookmark
+                          : Icons.bookmark_border,
+                    ),
+                    tooltip: savedIds.contains(active.id)
+                        ? 'Unsave trip'
+                        : 'Save trip',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    onPressed: () => toggleSavedTrip(ref, active.id),
+                  ),
+                ),
+                if (activeIsMember) ...[
+                  Semantics(
+                    label: 'Leave trip',
+                    button: true,
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      onPressed: () => _leave(
+                        context,
+                        ref,
+                        active.id,
+                        uid,
+                      ),
+                      child: const Text('Leave trip'),
+                    ),
+                  ),
+                  Semantics(
+                    label: 'Privacy pause',
+                    toggled: sharingPaused,
+                    container: true,
+                    excludeSemantics: true,
+                    onTap: () => _toggleSharingPause(ref, active.id),
+                    child: FilterChip(
+                      label: Text(
+                        sharingPaused ? 'Sharing paused' : 'Privacy pause',
+                      ),
+                      selected: sharingPaused,
+                      onSelected: (_) => _toggleSharingPause(ref, active.id),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
           Text(
             'Recent trips',

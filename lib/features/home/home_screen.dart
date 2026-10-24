@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:navora/features/home/map_shell.dart';
+import 'package:navora/features/trips/ui/create_trip_screen.dart';
+import 'package:navora/features/trips/ui/join_trip_screen.dart';
 
 /// P0 home: maps-first shell. Keeps the class name for route compat;
-/// the convoy map owns the Create/Join flows (placeholders below).
+/// the convoy map owns the Create/Join flows.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -13,32 +15,10 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-/// Placeholder for the P0-02 create flow (convoy map owns it).
-class CreateTripPlaceholderScreen extends StatelessWidget {
-  const CreateTripPlaceholderScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Create trip')),
-      body: const Center(
-        child: Text('Create trip lands in P0-02 with the convoy map.'),
-      ),
-    );
-  }
-}
-
-/// Placeholder for the P0-02 join flow (convoy map owns it).
-class JoinTripPlaceholderScreen extends StatelessWidget {
-  const JoinTripPlaceholderScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Join trip')),
-      body: const Center(
-        child: Text('Join trip lands in P0-02 with the convoy map.'),
-      ),
-    );
-  }
-}
+/// Back-compat route names still constructed by [MapShell]'s Contribute
+/// overlay (map_shell.dart is owned by the W0-2 task, so it is not edited
+/// here). Both now open the real create/join screens — the placeholder
+/// bodies are gone. W0-2 should import [CreateTripScreen] and
+/// [JoinTripScreen] directly and delete these aliases.
+typedef CreateTripPlaceholderScreen = CreateTripScreen;
+typedef JoinTripPlaceholderScreen = JoinTripScreen;

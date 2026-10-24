@@ -507,3 +507,24 @@ Explicit unknowns are listed here rather than hidden inside feasibility claims:
 
 Maintenance: row decisions live in `.rea/work/parity/matrix-data.mjs`; plan tasks live in `.rea/work/parity/plan-data.mjs`. When a task lands, set its rows' `wave` to `done` and add the test path; when a probe changes a decision, update the row and re-render this file and `.rea/work/parity/parity-matrix.json` together. The Markdown and JSON are two views of the same decisions and must never diverge.
 
+
+
+---
+
+## Appendix: W3 decision sweep (2026-10-24)
+
+The remaining P2 rows were converted to explicit decisions by task W3-1; the full memo (with probe evidence, options, effort, risk and follow-up ids) is `.rea/work/parity/w3-decisions.md`, raw transcripts in `.rea/work/parity/probes/`.
+
+| Cluster | Rows | Decision |
+|---|---|---|
+| Offline vector packs / region manager | `offline.*` | **DELTA** — no Maplibre offline API, no free region index; substitutes: offline banner (W1-5), implicit tile cache, cached trip data |
+| GTFS transit | `routing.transit` | **BACKLOG** — Transitous/MOTIS API reachable (HTTP 200) but 0 itineraries on the Pune probe; terms/coverage unverified (`W3-FU-TRANSIT`) |
+| Elevation / ascent / descent | `routing.elevation_profile`, `routing.ascent_descent`, `pp.elevation_track` | **ADOPTED follow-up** — OpenTopoData SRTM30m works (HTTP 200, 0.44 s, ≤100 locations/request, ~100 req/day/IP) → single cached request per route (`W3-FU-ELEV`); Valhalla `/height` 400 |
+| Speed limits / cameras / live traffic / toll prices | `nav.speed_cameras`, `nav.road_warnings`, `map.layer_traffic`, toll rows | **DELTA** — no verified free per-segment source; guard test `test/parity/no_fabricated_data_test.dart` enforces honest empty states |
+| Hillshade/contours, hiking/cycling overlays, subway | `map.layer_isolines`, `map.layers_outdoor`, `map.layer_subway` | **OPT-IN LAYERS follow-up** — OpenTopoMap (39.7 KB real tile) + Waymarked Trails (7.3 KB real tile) work; default-off, attribution required (`W3-FU-LAYERS`); subway stays delta (Overpass unreliable) |
+| OSM editor / notes / reviews / socket & vacancy editing | `osm.*`, `pp.reviews`, `pp.editor_entry` | **DELTA** — link-out substitute ("Open in OpenStreetMap") |
+| MWM/KMB, Wear, widgets, CarPlay, cloud sync, navigation provider export | `data.mwm`, `data.kmb`, `nav.wear_publish`, `no.*`, `AUTO-010`, `dl.navigation_provider` | **DELTA** — GPX/KML/GeoJSON (W2-1) is the portable interop |
+| Micro-wins backlog | ranking/transliteration/voice search, bookmark labels/notifications/backup, first-run tips, left-button, predictive back, label font size | **BACKLOG** `W3-FU-POLISH` — none blocks parity |
+| Ruler / share-my-location / offline route cache / last viewport | `routing.ruler`, `share.my_location`, `ROUTE-018`, `MAP-007` | **ADOPTED micro-tasks** `W3-FU-RULER`, `W3-FU-SHARELOC`, `W3-FU-CACHE` |
+| OSM API bbox POI fallback | category-search fallback | **DELTA as default** — 467 KB/1.1 km², explicitly discouraged; Photon is primary |
+
