@@ -16,6 +16,7 @@ import androidx.car.app.navigation.model.Step
 import androidx.car.app.navigation.model.TravelEstimate
 import com.navora.navora.car.CarBridge
 import com.navora.navora.car.CarNavState
+import com.navora.navora.car.invalidateOnCarStateChanges
 import java.util.TimeZone
 
 /**
@@ -23,6 +24,11 @@ import java.util.TimeZone
  * (map SurfaceCallback lands in Phase 2c with native MapLibre).
  */
 class NavoraGuidanceScreen(carContext: CarContext) : Screen(carContext) {
+  init {
+    // Live maneuver/ETA: re-render whenever Dart pushes a new snapshot.
+    invalidateOnCarStateChanges()
+  }
+
   override fun onGetTemplate(): Template {
     if (!CarNavState.navigating) {
       return MessageTemplate.Builder("Not navigating — pick a trip or search.")

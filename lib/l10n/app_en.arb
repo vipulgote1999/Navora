@@ -1,0 +1,52 @@
+{
+  "@@locale": "en",
+  "settingsTitle": "Settings",
+  "settingsUnits": "Units",
+  "settingsUnitsMetric": "Metric (km, km/h)",
+  "settingsUnitsImperial": "Imperial (mi, mph)",
+  "settingsAppearance": "Appearance",
+  "settingsAppearanceSystem": "Follow system",
+  "settingsAppearanceLight": "Light",
+  "settingsAppearanceDark": "Dark",
+  "settingsAppearanceDawnDusk": "Dawn to dusk",
+  "settingsMapStyle": "Map style",
+  "settingsKeepScreenOn": "Keep screen on while navigating",
+  "settingsCompass": "Compass",
+  "settingsVoiceSection": "Voice guidance",
+  "settingsVoiceAvailable": "Voice guidance available",
+  "settingsVoiceUnavailable": "Voice guidance unavailable on this device",
+  "settingsVoiceChecking": "Checking voice engine…",
+  "settingsVoiceLanguage": "Voice language",
+  "settingsVoiceTest": "Play a test prompt",
+  "settingsVoiceTestSpoken": "Test prompt sent to the voice engine",
+  "settingsVoiceTestUnavailable": "Voice engine unavailable on this device",
+  "settingsPrivacy": "Privacy",
+  "settingsClearSearchHistory": "Clear search history",
+  "settingsClearSavedTrips": "Clear saved trips",
+  "settingsClearConfirmTitle": "Clear?",
+  "settingsClearConfirmBody": "This cannot be undone.",
+  "settingsCancel": "Cancel",
+  "settingsClear": "Clear",
+  "settingsHelp": "Help and about",
+  "settingsHelpNote": "Navora stores trips and settings on this device. No ads, no tracking, no account required.",
+  "settingsVersion": "Version {version}",
+  "@settingsVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsCurrentValue": "{value}",
+  "@settingsCurrentValue": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsVoiceEnabled": "Voice guidance",
+  "settingsCleared": "Cleared",
+  "settingsHelpAttribution": "Map data © OpenStreetMap contributors · Tiles by OpenFreeMap · Rendered with MapLibre",
+  "settingsNavigationSection": "Navigation"
+}

@@ -8,6 +8,7 @@ import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/home/places/photon_repository.dart';
 import 'package:navora/features/home/places/places_repository.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
+import 'package:navora/features/home/providers/search_history_provider.dart';
 
 /// Cache-first place suggestions: Photon autocomplete primary, Nominatim
 /// fallback when Photon yields nothing. Results are cached per normalized
@@ -52,30 +53,59 @@ Future<List<PlaceSearchResult>> fetchSuggestions({
 /// Leading 48dp menu button ([onMenuTap]), expanding `Search here`
 /// field, trailing mic stub + avatar. Typing filters local trips via
 /// [searchQueryProvider] AND fetches keyless suggestions (Photon primary,
-/// Nominatim fallback; debounced 600ms, min 3 chars, viewport-biased,
-/// TTL-cached) into [searchResultsProvider]; [searchingProvider] drives
-/// the dropdown spinner. Selecting a result is the dropdown's job
-/// (see MapShell).
+/// Nominatim fallback; debounced 600ms, min 3 chars, viewport-biased from
+/// [mapViewportProvider], TTL-cached) into [searchResultsProvider];
+/// [searchingProvider] drives the dropdown spinner. Selecting a result is
+/// the dropdown's job (see MapShell).
+///
+/// W1-2 adds: viewport bias from the visible camera centre (not the old
+/// fixed Pune centre) and an MRU recent-searches dropdown with a clear-all
+/// action, hydrated from [searchHistoryProvider].
 class MapsSearchBar extends ConsumerStatefulWidget {
-  const MapsSearchBar({super.key, required this.onMenuTap});
+  const MapsSearchBar({
+    super.key,
+    required this.onMenuTap,
+    this.places,
+    this.cache,
+    this.client,
+  });
 
   final VoidCallback onMenuTap;
+
+  /// Injectable seams for widget tests; production leaves these null.
+  final PlacesRepository? places;
+  final SearchCache? cache;
+  final http.Client? client;
 
   @override
   ConsumerState<MapsSearchBar> createState() => _MapsSearchBarState();
 }
 
 class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
-  final _places = PlacesRepository();
-  final _cache = SearchCache();
+  late final PlacesRepository _places = widget.places ?? PlacesRepository();
+  late final SearchCache _cache = widget.cache ?? SearchCache();
+  final _controller = TextEditingController();
   Timer? _debounce;
   int _token = 0;
   final _focus = FocusNode();
 
   @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocusChanged);
+    // One-shot hydrate of the recent searches; failures stay in memory.
+    unawaited(loadSearchHistory(ref));
+  }
+
+  void _onFocusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
     _focus.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
@@ -92,13 +122,19 @@ class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
     ref.read(searchingProvider.notifier).state = true;
     final myToken = ++_token;
     _debounce = Timer(const Duration(milliseconds: 600), () async {
-      final center = ref.read(myPositionProvider);
+      // Organic Maps parity: bias to the MAP the user is looking at, with
+      // the GPS fix only as a fallback.
+      final bias = searchBias(
+        viewport: ref.read(mapViewportProvider),
+        me: ref.read(myPositionProvider),
+      );
       final results = await fetchSuggestions(
         places: _places,
         cache: _cache,
         query: q,
-        lat: center?.latitude ?? defaultMapCenterLat,
-        lng: center?.longitude ?? defaultMapCenterLng,
+        lat: bias.latitude,
+        lng: bias.longitude,
+        client: widget.client,
       );
       if (!mounted || myToken != _token) return; // Stale: a newer keystroke won.
       ref.read(searchResultsProvider.notifier).state = results;
@@ -106,11 +142,49 @@ class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
     });
   }
 
+  /// Records the selected suggestion in the MRU history (search.history
+  /// parity). Triggered by any [searchFocusProvider] write — including a
+  /// tap in MapShell's suggestion dropdown.
+  void _recordSelection(PlaceSearchResult result) {
+    final typed = ref.read(searchQueryProvider).trim();
+    unawaited(
+      addSearchHistory(
+        ref,
+        SearchHistoryEntry(
+          query: typed.isEmpty ? result.title : typed,
+          lat: result.lat,
+          lng: result.lng,
+          at: DateTime.now(),
+        ),
+      ),
+    );
+  }
+
+  /// Re-runs a recent search: flies to its saved place and moves it to the
+  /// top of the MRU list (via the [searchFocusProvider] listener).
+  void _onRecentTap(SearchHistoryEntry entry) {
+    _controller.text = entry.query;
+    ref.read(searchQueryProvider.notifier).state = entry.query;
+    ref.read(searchResultsProvider.notifier).state = const [];
+    ref.read(searchingProvider.notifier).state = false;
+    _focus.unfocus();
+    ref.read(searchFocusProvider.notifier).state = PlaceSearchResult(
+      title: entry.query,
+      subtitle: '',
+      lat: entry.lat,
+      lng: entry.lng,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Nav ops `Search along route` row pulls focus here via the nonce.
     ref.listen<int>(searchFieldFocusNonceProvider, (_, _) {
       if (mounted) _focus.requestFocus();
+    });
+    ref.listen<PlaceSearchResult?>(searchFocusProvider, (_, next) {
+      if (next == null) return;
+      _recordSelection(next);
     });
     final user = ref.watch(authStateProvider).value;
     final initial =
@@ -120,8 +194,12 @@ class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
                 ? user!.email![0]
                 : 'V')
             .toUpperCase();
+    final history = ref.watch(searchHistoryProvider);
+    final query = ref.watch(searchQueryProvider);
+    final showRecents =
+        _focus.hasFocus && query.trim().length < 3 && history.isNotEmpty;
 
-    return Material(
+    final bar = Material(
       elevation: 3,
       borderRadius: BorderRadius.circular(28),
       child: Padding(
@@ -143,6 +221,7 @@ class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
             ),
             Expanded(
               child: TextField(
+                controller: _controller,
                 focusNode: _focus,
                 decoration: const InputDecoration(
                   labelText: 'Search here',
@@ -170,6 +249,103 @@ class _MapsSearchBarState extends ConsumerState<MapsSearchBar> {
             Padding(
               padding: const EdgeInsets.only(right: 4),
               child: CircleAvatar(radius: 16, child: Text(initial)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        bar,
+        if (showRecents)
+          _RecentSearchesCard(
+            entries: history,
+            onTap: _onRecentTap,
+            onClear: () => unawaited(clearSearchHistory(ref)),
+          ),
+      ],
+    );
+  }
+}
+
+/// Recent-search dropdown (search.history parity).
+///
+/// Rows are >= 48 dp, labelled with their query and re-run the search at the
+/// saved coordinates; the clear-all action is a labelled 48 dp button.
+class _RecentSearchesCard extends StatelessWidget {
+  const _RecentSearchesCard({
+    required this.entries,
+    required this.onTap,
+    required this.onClear,
+  });
+
+  final List<SearchHistoryEntry> entries;
+  final ValueChanged<SearchHistoryEntry> onTap;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Material(
+        elevation: 4,
+        borderRadius: BorderRadius.circular(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(left: 16),
+                  child: Text('Recent searches'),
+                ),
+                const Spacer(),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Center(
+                    child: Semantics(
+                      label: 'Clear search history',
+                      button: true,
+                      excludeSemantics: true,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                        ),
+                        onPressed: onClear,
+                        child: const Text('Clear'),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            // Bounded + scrollable so 10 recents never overflow the shell
+            // column (the card floats above the map).
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: ListView(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                children: [
+                  for (final entry in entries)
+                    Semantics(
+                      label: 'Recent search: ${entry.query}',
+                      button: true,
+                      excludeSemantics: true,
+                      child: ListTile(
+                        leading: const Icon(Icons.history, size: 20),
+                        title: Text(
+                          entry.query,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () => onTap(entry),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ],
         ),

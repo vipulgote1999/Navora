@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:navora/features/auth/providers/auth_providers.dart';
-import 'package:navora/features/home/home_screen.dart';
 import 'package:navora/features/home/map/camera_fit.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
@@ -16,11 +16,18 @@ import 'package:navora/features/home/widgets/convoy_map.dart';
 import 'package:navora/features/home/widgets/nav_banner.dart';
 import 'package:navora/features/home/widgets/map_fabs.dart';
 import 'package:navora/features/home/widgets/maps_search_bar.dart';
+import 'package:navora/features/home/widgets/offline_banner.dart';
 import 'package:navora/features/home/widgets/trip_drawer.dart';
 import 'package:navora/features/home/widgets/trip_nav_bar.dart';
 import 'package:navora/features/home/widgets/trip_vibe_sheet.dart';
 import 'package:navora/features/navigation/route_providers.dart';
+import 'package:navora/features/navigation/voice/voice_guidance_host.dart';
+import 'package:navora/features/tracks/data/track_recorder.dart';
+import 'package:navora/features/tracks/providers/track_providers.dart';
+import 'package:navora/features/tracks/ui/track_record_chip.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
+import 'package:navora/features/trips/ui/create_trip_screen.dart';
+import 'package:navora/features/trips/ui/join_trip_screen.dart';
 import 'package:navora/shared/models/trip.dart';
 import 'package:navora/shared/widgets/trip_card.dart';
 
@@ -32,7 +39,7 @@ const double _navSheetPeekFraction = 0.32;
 /// Maps-home shell: drawer + bottom nav over a [ConvoyMap] stack.
 /// Index 0 (Explore) is the bare map stack. Index 1 (You) overlays the
 /// auth-filtered trip list; index 2 (Contribute) overlays Create/Join
-/// quick actions that push the same placeholder routes as [TripDrawer].
+/// quick actions that push the same real screens as [TripDrawer].
 /// No `AppBar` — [MapsSearchBar] floats over the map.
 class MapShell extends ConsumerStatefulWidget {
   const MapShell({super.key});
@@ -47,6 +54,11 @@ class _MapShellState extends ConsumerState<MapShell>
   final _tracker = TrackingController();
   ProviderSubscription<int>? _navSub;
 
+  /// W2-1: the app-wide track recorder fed by the SAME throttled fixes the
+  /// map already consumes (no second geolocator listener — audit §6.13).
+  TrackRecorder? _recorder;
+  ProviderSubscription<LatLng?>? _posSub;
+
   /// One-shot startup centering guard (feat). See [_startupLocation].
   bool _startupLocated = false;
 
@@ -59,6 +71,21 @@ class _MapShellState extends ConsumerState<MapShell>
       _syncTracking();
     });
     _syncTracking();
+    // W2-1: mirror the existing fix pipeline into the recorder and the map
+    // overlay. Recording is independent of guidance (audit §6.9).
+    final recorder = ref.read(trackRecorderProvider);
+    _recorder = recorder;
+    recorder.addListener(_syncTrackOverlay);
+    _posSub = ref.listenManual<LatLng?>(myPositionProvider, (_, next) {
+      if (next == null) return;
+      final recorder = _recorder;
+      if (recorder == null || !recorder.isActive) return;
+      recorder.recordPosition(
+        lat: next.latitude,
+        lng: next.longitude,
+        speedMps: ref.read(mySpeedMpsProvider),
+      );
+    });
     // One-shot hydrate of saved trip ids; failures stay in-memory only.
     unawaited(loadSavedTripIds(ref));
     // One-shot hydrate of the saved map style; same silent fallback.
@@ -140,9 +167,21 @@ class _MapShellState extends ConsumerState<MapShell>
     }
   }
 
+  /// Mirrors the active recording into [trackOverlayProvider] so ConvoyMap
+  /// reconciles ONE polyline instead of per-point annotations (audit §6.7).
+  void _syncTrackOverlay() {
+    final recorder = _recorder;
+    if (recorder == null || !mounted || !recorder.isRecording) return;
+    ref.read(trackOverlayProvider.notifier).state = [
+      for (final point in recorder.points) point.latLng,
+    ];
+  }
+
   @override
   void dispose() {
     _navSub?.close();
+    _posSub?.close();
+    _recorder?.removeListener(_syncTrackOverlay);
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_tracker.stop());
     _sheetController.dispose();
@@ -166,9 +205,18 @@ class _MapShellState extends ConsumerState<MapShell>
         builder: (scaffoldContext) => Stack(
           children: [
             const ConvoyMap(),
+            // W1-4: headless voice guidance. Inside the navigating gate,
+            // like every other piece of guidance-only chrome (audit §6.3).
+            // It renders nothing and never rebuilds the map (listeners, not
+            // watches), so it adds no per-frame rebuild cost (audit §6.7).
+            if (navigating) const VoiceGuidanceHost(),
             SafeArea(
               child: Column(
                 children: [
+                  // Honest offline state: an overlay row over the map (never
+                  // a blank screen), self-hiding on reconnect, and no map
+                  // style/state writes (audit guards 5 + 7).
+                  const OfflineBanner(),
                   if (navigating) ...[
                     const SizedBox(height: 8),
                     const NavHeaderBanner(),
@@ -195,6 +243,14 @@ class _MapShellState extends ConsumerState<MapShell>
               right: 12,
               bottom: navigating ? 320 : 180,
               child: const MapFabs(),
+            ),
+            // W2-1 track recording control. Independent of guidance: an
+            // End/X tap must never silently stop recording (audit §6.9) —
+            // only this control (or the recorder itself) stops it.
+            Positioned(
+              left: 12,
+              bottom: navigating ? 380 : 240,
+              child: const TrackRecordChip(),
             ),
             // Google Maps: speed pill bottom-start while guiding.
             if (navigating)
@@ -446,7 +502,8 @@ class YouTripsOverlay extends ConsumerWidget {
 
 /// Index-2 overlay: Create/Join quick actions.
 ///
-/// Pushes the same placeholder routes as [TripDrawer].
+/// Pushes the same real screens as [TripDrawer] (W0-4 handoff: no placeholder
+/// aliases remain).
 class ContributeOverlay extends StatelessWidget {
   const ContributeOverlay({super.key});
 
@@ -468,7 +525,7 @@ class ContributeOverlay extends StatelessWidget {
               FilledButton(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => const CreateTripPlaceholderScreen(),
+                    builder: (_) => const CreateTripScreen(),
                   ),
                 ),
                 child: const Text('Create trip'),
@@ -477,7 +534,7 @@ class ContributeOverlay extends StatelessWidget {
               OutlinedButton(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => const JoinTripPlaceholderScreen(),
+                    builder: (_) => const JoinTripScreen(),
                   ),
                 ),
                 child: const Text('Join trip'),

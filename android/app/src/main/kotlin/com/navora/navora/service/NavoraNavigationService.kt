@@ -11,7 +11,12 @@ import com.navora.navora.car.CarNavState
 
 /**
  * Ongoing navigation notification. Keeps location + car templates alive
- * when the phone screen is off. Dart drives it via MainActivity intents.
+ * when the phone screen is off. Dart drives it via MainActivity intents:
+ * started/refreshed while guiding (every pushed snapshot refreshes the
+ * content) and removed on navigation exit.
+ *
+ * The notification mirrors the phone banner fields via the pure
+ * [CarNavState.notificationTitle] / [CarNavState.notificationText] helpers.
  */
 class NavoraNavigationService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
@@ -36,22 +41,14 @@ class NavoraNavigationService : Service() {
         return START_NOT_STICKY
       }
       else -> {
-        val dest = CarNavState.destinationName.ifBlank { "Navora navigation" }
-        val text = if (CarNavState.navigating) {
-          val km = CarNavState.distanceM / 1000.0
-          val min = CarNavState.durationSec / 60
-          "To " + dest + " · " + String.format("%.1f km", km) + " · " + min + " min"
-        } else {
-          "Ready"
-        }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           Notification.Builder(this, CHANNEL_ID)
         } else {
           @Suppress("DEPRECATION") Notification.Builder(this)
         }
         val notification = builder
-          .setContentTitle("Navora navigating")
-          .setContentText(text)
+          .setContentTitle(CarNavState.notificationTitle())
+          .setContentText(CarNavState.notificationText())
           .setSmallIcon(android.R.drawable.ic_menu_mylocation)
           .setOngoing(true)
           .build()

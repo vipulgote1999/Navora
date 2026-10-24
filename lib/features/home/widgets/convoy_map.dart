@@ -9,13 +9,23 @@ import 'package:latlong2/latlong.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:navora/features/home/map/camera_fit.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
+import 'package:navora/features/home/places/category_taxonomy.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
+import 'package:navora/features/home/places/place_poi.dart';
+import 'package:navora/features/home/places/photon_repository.dart';
 import 'package:navora/features/home/places/places_repository.dart';
+import 'package:navora/features/home/places/place_selection.dart';
+import 'package:navora/features/home/places/poi_icons.dart';
+import 'package:navora/features/home/places/viewport.dart';
+import 'package:navora/features/bookmarks/providers/bookmark_providers.dart';
+import 'package:navora/features/bookmarks/ui/bookmark_edit_sheet.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
+import 'package:navora/features/home/widgets/place_details_sheet.dart';
 import 'package:navora/features/home/tracking/location_permission.dart';
 import 'package:navora/features/navigation/drive_camera.dart';
 import 'package:navora/features/navigation/route_models.dart';
 import 'package:navora/features/navigation/route_providers.dart';
+import 'package:navora/features/tracks/providers/track_providers.dart';
 import 'package:navora/features/trips/data/demo_bhosari_route.dart';
 import 'package:navora/features/trips/data/demo_convoy_repository.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
@@ -281,6 +291,12 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   final Map<String, int> _lineRoutes = {};
   String _linesKey = '';
 
+  /// W2-1 track overlay line: ONE native line for the whole recorded track
+  /// (never per-point annotations), replaced in place when its signature
+  /// changes. Handles are invalidated on style resets (audit §6.6/§6.7).
+  ml.Line? _trackLine;
+  String _trackKey = '';
+
   /// Route signature of the last camera frame (see [_maybeFrameRoute]).
   String _fitKey = '';
   bool _esriAdded = false;
@@ -305,6 +321,22 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   Timer? _poiDebounce;
   LatLng? _lastPoiAt;
   double? _lastPoiZoom;
+
+  /// Category filter id of the last POI fetch (null = default nearby query).
+  String? _lastPoiGroupId;
+
+  /// TTL cache for Photon category results (category + 3dp viewport), so
+  /// re-selecting a chip for the same viewport stays within fair use.
+  final _categoryCache = CategorySearchCache();
+
+  /// Runtime POI badge images installed in the live style. Images die with
+  /// style resets, so the set is cleared on a style change and the images
+  /// re-added after the next style load (audit §6.6, same as the nav arrow).
+  final Set<String> _poiImagesAdded = {};
+
+  /// Stable per-sync POI index for tap handling (`poi-<n>` ⇒ [PlacePoi]).
+  /// Rebuilt with the symbols; cleared on style resets.
+  final Map<String, PlacePoi> _poiIndex = {};
 
   @override
   void dispose() {
@@ -333,6 +365,10 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       _styleFailed = false;
     });
     unawaited(_addSatelliteOverlay());
+    // A style load wipes native lines: drop the track handle so the sync
+    // below rebuilds it from [trackOverlayProvider] (audit §6.6).
+    _trackLine = null;
+    _trackKey = '';
     unawaited(_syncSymbols());
   }
 
@@ -539,9 +575,23 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     if (!_progMove && ref.read(mapFollowModeProvider) != FollowMode.none) {
       ref.read(mapFollowModeProvider.notifier).state = FollowMode.none;
     }
+    // A user pan dismisses the open place sheet (and its dropped pin).
+    // One provider read per camera frame, no subscription/rebuild
+    // (audit §6.7); closing reaps the marker on the next symbol sync.
+    if (!_progMove && ref.read(selectedPlaceProvider) != null) {
+      closePlaceSheetOnMapPan(ref);
+    }
   }
 
   void _onCameraIdle() {
+    // Viewport bias (W1-2): record the visible camera so search/category
+    // queries bias to the map. This READS camera state already tracked by
+    // [_onCameraMove] — it never starts a position listener (audit §6.13).
+    recordCameraViewport(
+      ref,
+      center: _camCenter == null ? null : _toLatLng(_camCenter!),
+      zoom: _camZoom,
+    );
     _schedulePoiFetch();
   }
 
@@ -551,30 +601,78 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   }
 
   /// Refreshes [nearbyPoisProvider] for the current viewport.
-  /// Skipped below z14 or when the camera barely moved. A failed fetch
-  /// yields [] and must not wipe already-shown pins, so empty results
-  /// overwrite state only when nothing is shown yet.
+  ///
+  /// Skipped below z14 or when the camera barely moved AND the category
+  /// filter is unchanged (the filter change listener resets the gate). With a
+  /// category selected the pins are replaced by that category's
+  /// viewport-filtered results; without one, a failed/empty fetch must not
+  /// wipe already-shown pins (see [nextPoiPins]).
   Future<void> _fetchPois() async {
     final center = _camCenter;
     if (center == null) return;
     final zoom = _camZoom;
     if (zoom < 14) return;
     final at = _toLatLng(center);
+    final filter = ref.read(poiCategoryFilterProvider);
     final last = _lastPoiAt;
     if (last != null &&
         _lastPoiZoom != null &&
+        _lastPoiGroupId == filter?.id &&
         (zoom - _lastPoiZoom!).abs() < 0.5 &&
         _distance.as(LengthUnit.Meter, last, at) < 250) {
       return;
     }
-    final pois =
-        await _places.fetchNearby(lat: at.latitude, lng: at.longitude);
+    final pois = filter == null
+        ? await _places.fetchNearby(lat: at.latitude, lng: at.longitude)
+        : await _searchCategoryPins(filter, at, zoom);
     if (!mounted) return;
-    if (pois.isNotEmpty || ref.read(nearbyPoisProvider).isEmpty) {
-      ref.read(nearbyPoisProvider.notifier).state = pois;
-    }
+    // Switching to a category replaces the pins (they must represent only
+    // that category); re-querying the SAME category after a pan keeps pins
+    // on an empty/failed fetch (same rule as the default view).
+    final replace = filter != null && filter.id != _lastPoiGroupId;
+    ref.read(nearbyPoisProvider.notifier).state = nextPoiPins(
+      previous: ref.read(nearbyPoisProvider),
+      fetched: pois,
+      replace: replace,
+    );
     _lastPoiAt = at;
     _lastPoiZoom = zoom;
+    _lastPoiGroupId = filter?.id;
+  }
+
+  /// Photon category query for [group] inside the visible viewport.
+  ///
+  /// The taxonomy future is awaited (asset load, fast) with a bounded timeout;
+  /// any failure degrades to an empty list — never a throw to the UI.
+  Future<List<PlacePoi>> _searchCategoryPins(
+    CategoryGroup group,
+    LatLng at,
+    double zoom,
+  ) async {
+    // Read the viewport size before any async gap so this method never uses
+    // BuildContext across one.
+    final size = MediaQuery.sizeOf(context);
+    CategoryTaxonomy taxonomy;
+    try {
+      taxonomy = await ref
+          .read(categoryTaxonomyProvider.future)
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      return const [];
+    }
+    return _places.searchCategoryGroup(
+      group: group,
+      categories: taxonomy.categoriesInGroup(group.id),
+      bias: at,
+      zoom: zoom,
+      viewport: viewportBoxFor(
+        center: at,
+        zoom: zoom,
+        widthPx: size.width,
+        heightPx: size.height,
+      ),
+      cache: _categoryCache,
+    );
   }
 
   /// Reconciles MapLibre symbols/circles with current provider state.
@@ -774,22 +872,86 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
           );
         }
       }
-      // POI pins.
+      // POI pins: per-kind Material badge (POI-004 parity, no sprite
+      // assets — glyphs are rendered to runtime images and re-added after
+      // every style load).
+      await _ensurePoiImages(c, pois);
       for (var i = 0; i < pois.length; i++) {
+        final poi = pois[i];
         final key = 'poi-$i';
+        keep.add(key);
+        final imageName =
+            poiIconImageName(poiIconName(poi), poiColorHex(poi));
+        final hasBadge = _poiImagesAdded.contains(imageName);
+        _poiIndex[key] = poi;
+        await _upsertSymbol(
+          c,
+          key,
+          ml.SymbolOptions(
+            geometry: ml.LatLng(poi.lat, poi.lng),
+            // Fallback dot sprite until the badge image is installed (or
+            // if the style torn down mid-sync).
+            iconImage: hasBadge ? imageName : 'dot_11',
+            iconSize: hasBadge ? 0.62 : 1.0,
+            iconColor: hasBadge ? null : poiColorHex(poi),
+            textField: poi.name,
+            textSize: 10,
+            textColor: '#616161',
+            textAnchor: 'top',
+            textOffset: Offset(0, hasBadge ? 1.6 : 0),
+          ),
+          {'kind': 'poi', 'key': key, 'name': poi.name, 'label': poi.kind},
+        );
+      }
+      // Long-press dropped pin (one marker; cleared when the sheet closes).
+      final droppedPin = ref.read(droppedPinProvider);
+      if (droppedPin != null) {
+        keep.add('dropped-pin');
+        await _upsertSymbol(
+          c,
+          'dropped-pin',
+          ml.SymbolOptions(
+            geometry: ml.LatLng(droppedPin.lat, droppedPin.lng),
+            iconImage: 'marker',
+            iconSize: 1.4,
+            iconColor: '#7B1FA2',
+            textField: droppedPin.address ?? droppedPin.name,
+            textSize: 11,
+            textColor: '#202124',
+            textHaloColor: '#FFFFFF',
+            textHaloWidth: 1.5,
+            textAnchor: 'top',
+          ),
+          const {},
+        );
+      }
+      // Saved bookmark pins (W1-3): gold markers with the bookmark name.
+      // Reconciled in this same post-frame sync, so a style reset (which
+      // wipes native annotations) re-adds them on the next load (audit §6.6);
+      // rebuilds happen only when the bookmark list changes (watched in
+      // build), never per position tick (audit §6.7).
+      final bookmarks = ref.read(bookmarkPinsProvider);
+      for (var i = 0; i < bookmarks.length; i++) {
+        final bookmark = bookmarks[i];
+        final key = 'bm-${bookmark.id}';
         keep.add(key);
         await _upsertSymbol(
           c,
           key,
           ml.SymbolOptions(
-            geometry: ml.LatLng(pois[i].lat, pois[i].lng),
-            iconImage: 'dot_11',
-            textField: pois[i].name,
-            textSize: 10,
-            textColor: '#616161',
+            geometry: _mlLatLng(LatLng(bookmark.lat, bookmark.lng)),
+            iconImage: 'marker',
+            iconSize: 1.1,
+            iconColor: '#F29900',
+            textField: bookmark.name,
+            textSize: 11,
+            textColor: '#202124',
+            textHaloColor: '#FFFFFF',
+            textHaloWidth: 1.5,
             textAnchor: 'top',
+            textOffset: const Offset(0, 1.2),
           ),
-          {'kind': 'poi', 'name': pois[i].name, 'label': pois[i].kind},
+          {'kind': 'bookmark', 'id': bookmark.id},
         );
       }
       // Search pin.
@@ -857,6 +1019,7 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
         }
       }
       await _syncLines();
+      await _syncTrackLine();
     } catch (_) {
       // Style torn down mid-sync (e.g. style switch): next sync repairs.
     }
@@ -881,6 +1044,9 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     _linesKey = key;
     try {
       await c.clearLines();
+      // clearLines also removed the track overlay line; rebuild it too.
+      _trackLine = null;
+      _trackKey = '';
       _altLines.clear();
       _lineRoutes.clear();
       for (var i = 0; i < routes.length; i++) {
@@ -930,6 +1096,50 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     }
   }
 
+  /// Reconciles the W2-1 track overlay as ONE MapLibre line.
+  ///
+  /// Updated only when the signature (point count + endpoints) changes — a
+  /// polyline is one annotation regardless of how many fixes it holds
+  /// (audit §6.7). No-op until the style loads; a reset clears the handle and
+  /// the next sync rebuilds it (audit §6.6).
+  Future<void> _syncTrackLine() async {
+    final c = _ml;
+    if (c == null || !_styleLoaded) return;
+    final points = ref.read(trackOverlayProvider);
+    String endpoint(LatLng point) =>
+        '${point.latitude.toStringAsFixed(6)},'
+        '${point.longitude.toStringAsFixed(6)}';
+    final key = points.isEmpty
+        ? '0'
+        : '${points.length}|${endpoint(points.first)}|${endpoint(points.last)}';
+    if (key == _trackKey) return;
+    final existing = _trackLine;
+    if (existing != null) {
+      try {
+        await c.removeLine(existing);
+      } catch (_) {
+        // Style already gone: the reset path rebuilds it.
+      }
+      _trackLine = null;
+    }
+    try {
+      if (points.length >= 2) {
+        _trackLine = await c.addLine(
+          ml.LineOptions(
+            geometry: [for (final point in points) _mlLatLng(point)],
+            lineColor: '#00897B',
+            lineWidth: 5,
+            lineOpacity: 0.9,
+          ),
+        );
+      }
+      _trackKey = key;
+    } catch (_) {
+      _trackLine = null;
+      _trackKey = '';
+    }
+  }
+
   /// Installs the runtime nav images once per live style.
   ///
   /// Never throws: on failure the chevron falls back to the sprite's
@@ -949,6 +1159,29 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
         _carImageAdded = true;
       } catch (_) {
         // Offline/teardown: fallback triangle still works.
+      }
+    }
+  }
+
+  /// Installs the Material-icon POI badge for each distinct visible kind.
+  ///
+  /// Idempotent per live style: [_poiImagesAdded] tracks installed names and
+  /// is cleared on a style change, so badges resync after a style load
+  /// (audit §6.6). Failures are swallowed — the dot sprite fallback works.
+  Future<void> _ensurePoiImages(
+    ml.MapLibreMapController c,
+    List<PlacePoi> pois,
+  ) async {
+    for (final poi in pois) {
+      final icon = poiIconName(poi);
+      final color = poiColorHex(poi);
+      final name = poiIconImageName(icon, color);
+      if (_poiImagesAdded.contains(name)) continue;
+      try {
+        await c.addImage(name, await poiIconPng(iconName: icon, colorHex: color));
+        _poiImagesAdded.add(name);
+      } catch (_) {
+        // Style torn down mid-sync: next post-load sync retries.
       }
     }
   }
@@ -1002,10 +1235,20 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       if (idx >= 0) {
         ref.read(selectedRouteIndexProvider.notifier).state = idx;
       }
+    } else if (action['kind'] == 'bookmark' && mounted) {
+      // Tapping a saved bookmark opens its edit sheet.
+      final id = action['id'];
+      for (final bookmark in ref.read(bookmarkPinsProvider)) {
+        if (bookmark.id == id) {
+          BookmarkEditSheet.show(context, bookmark: bookmark);
+          break;
+        }
+      }
     } else if (action['kind'] == 'poi' && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${action['name']} · ${action['label']}')),
-      );
+      // Tapping a POI opens the real place sheet with OSM details (W1-1)
+      // instead of only a SnackBar.
+      final poi = poiForTapAction(action, _poiIndex);
+      if (poi != null) showPlaceForPoi(ref, poi);
     }
   }
 
@@ -1087,6 +1330,15 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
           _driveTo(LatLng(next.lat, next.lng), 15, 0, 0));
       unawaited(_syncSymbols());
     });
+    // Category filter (assist chips): re-query POIs for the SAME viewport.
+    // Resetting the gate is the only work here — the debounced fetch keeps
+    // the network path bounded on rapid chip taps (audit §6.7).
+    ref.listen<CategoryGroup?>(poiCategoryFilterProvider, (_, _) {
+      _lastPoiAt = null;
+      _lastPoiZoom = null;
+      _lastPoiGroupId = null;
+      _schedulePoiFetch();
+    });
     // Compass reset from the drive stack: bearing back to north without
     // leaving follow mode (ruling T6-compass).
     ref.listen<int>(compassResetNonceProvider, (_, _) {
@@ -1110,8 +1362,12 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       _altLines.clear();
       _lineRoutes.clear();
       _linesKey = '';
+      _trackLine = null;
+      _trackKey = '';
       _arrowImageAdded = false;
       _carImageAdded = false;
+      _poiImagesAdded.clear();
+      _poiIndex.clear();
       _esriAdded = false;
       setState(() {
         _styleLoaded = false;
@@ -1121,19 +1377,29 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     });
 
     final native = ref.watch(mapNativeProvider);
+    final selectedPlace = ref.watch(selectedPlaceProvider);
     // Keep symbols fresh on provider changes that listeners miss.
     // The live-positions watch below is the refresh driver for pacer
     // pins: without it _syncSymbols runs once (live=0) and demo riders
     // never appear, no matter how much live data flows.
     ref.watch(nearbyPoisProvider);
+    // Category selection must re-sync pins even when the fetched list is
+    // unchanged (e.g. the category has no places in view).
+    ref.watch(poiCategoryFilterProvider);
+    // Dropped pin + open place sheet must (re)sync markers on the next frame.
+    ref.watch(droppedPinProvider);
     ref.watch(myHeadingDegProvider);
     // Route pills + lines must appear as soon as alternates load or the
     // selection changes, even with no GPS movement driving a sync.
     ref.watch(routesProvider);
     ref.watch(selectedRouteIndexProvider);
-    ref.watch(navigatingProvider);
+    final navigating = ref.watch(navigatingProvider);
+    // W2-1: append the recorded/selected track polyline on the next sync.
+    ref.watch(trackOverlayProvider);
     // Avatar swaps rebuild the chevron on the next post-frame sync.
     ref.watch(drivingAvatarProvider);
+    // Bookmark pins refresh only when the bookmark list changes.
+    ref.watch(bookmarkPinsProvider);
     final liveSel = ref.watch(selectedTripIdProvider);
     if (liveSel != null) ref.watch(livePositionsProvider(liveSel));
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1166,8 +1432,13 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
             onStyleLoadedCallback: _onStyleLoaded,
             onCameraMove: _onCameraMove,
             onCameraIdle: _onCameraIdle,
+            // Long-press drops a pin and opens its place sheet (W1-1).
+            onMapLongClick: (_, coords) => unawaited(
+              dropPinAt(ref, LatLng(coords.latitude, coords.longitude)),
+            ),
           )
         : _MapPlaceholder(
+            onLongPress: () => unawaited(dropPinAt(ref, convoyMapCenter)),
             onDestinationTap: () {
               final trips =
                   ref.read(watchTripsProvider).value ?? const <Trip>[];
@@ -1221,6 +1492,21 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
                 ),
               ),
             ),
+          // Place details sheet (tap POI / long-press pin). Floats above the
+          // trip vibe sheet's peek so its action bar stays reachable; the map
+          // above it stays interactive (pan dismisses it — audit §6.5/§6.7).
+          if (selectedPlace != null && !navigating)
+            Positioned(
+              left: 8,
+              right: 8,
+              top: 132,
+              bottom: recenterBottomInset(
+                    _exploreSheetPeekFraction,
+                    MediaQuery.sizeOf(context).height,
+                  ) +
+                  8,
+              child: PlaceDetailsSheetHost(poi: selectedPlace),
+            ),
         ],
       );
     }
@@ -1260,14 +1546,19 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
 /// Used when [mapNativeProvider] is false (widget tests can't host
 /// platform views). Keeps the destination-tap contract testable.
 class _MapPlaceholder extends StatelessWidget {
-  const _MapPlaceholder({required this.onDestinationTap});
+  const _MapPlaceholder({
+    required this.onDestinationTap,
+    required this.onLongPress,
+  });
 
   final VoidCallback onDestinationTap;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onDestinationTap,
+      onLongPress: onLongPress,
       child: Semantics(
         label: 'Trip destination',
         button: true,

@@ -35,6 +35,30 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- W1-5 deep links (singleTop keeps one activity/task: a warm
+                 link is delivered to the running app, never a second task).
+                 navora://join/TRIP-XXXX -> join preview with the code filled. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="navora" android:host="join"/>
+            </intent-filter>
+            <!-- Shared web links: https://navora.app/place and /route. The
+                 Dart parser rejects every other path on this host. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="navora.app"/>
+            </intent-filter>
+            <!-- Android's standard geo: coordinate scheme. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="geo"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
@@ -72,6 +96,12 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- W1-4 turn-by-turn voice: lets the app see the device's TTS
+             engines under Android 11+ package-visibility rules, which
+             flutter_tts needs on-device. Keyless/offline, no network. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>
     </queries>
 </manifest>

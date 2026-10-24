@@ -5,7 +5,9 @@ import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/route_itinerary_sheet.dart';
 import 'package:navora/features/navigation/route_icons.dart';
 import 'package:navora/features/navigation/route_models.dart';
+import 'package:navora/features/navigation/route_progress.dart';
 import 'package:navora/features/navigation/route_providers.dart';
+import 'package:navora/features/navigation/voice/voice_guidance_controller.dart';
 
 /// Maps-style primary navigation header: green banner with the next
 /// maneuver icon + instruction + distance-to-maneuver.
@@ -40,6 +42,9 @@ class _NavHeaderBannerState extends ConsumerState<NavHeaderBanner> {
     final nextStep =
         current + 1 < route.steps.length ? route.steps[current + 1] : null;
     final toManeuver = const Distance().as(LengthUnit.Meter, me, step.location);
+    // W2-4 trip progress: pure read of the shared route + fix (phone bar and
+    // car completionPercent share this one function, audit guards 1/2/12).
+    final progress = tripProgress(route, me);
     final upcoming = route.steps
         .skip(current + 1)
         .take(2)
@@ -136,17 +141,7 @@ class _NavHeaderBannerState extends ConsumerState<NavHeaderBanner> {
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Tooltip(
-                          message: 'Voice guidance coming soon',
-                          child: const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Icon(
-                              Icons.mic,
-                              color: Colors.white70,
-                              size: 22,
-                            ),
-                          ),
-                        ),
+                        const _VoiceGuidanceButton(),
                         Semantics(
                           label: 'Show directions',
                           button: true,
@@ -294,10 +289,81 @@ class _NavHeaderBannerState extends ConsumerState<NavHeaderBanner> {
                               ),
                           ],
                         ),
+                      // W2-4: thin, non-blocking trip progress bar. Voice and
+                      // text remain the primary cues; the bar only mirrors the
+                      // route fraction, and pointers never hit it.
+                      IgnorePointer(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 3,
+                              backgroundColor: Colors.white24,
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                Colors.white,
+                              ),
+                              semanticsLabel: 'Trip progress',
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Voice toggle in the navigation banner (W1-4).
+///
+/// Mute is shared state ([mapMutedProvider]): muting flushes active speech
+/// immediately and drops new prompts, unmuting resumes at the next threshold.
+/// Honest degradation: while the one-shot availability probe is unknown the
+/// control is optimistic, and when it settles false (no TTS engine or no
+/// voice data) the button renders a disabled unavailable state instead of
+/// pretending guidance can talk. 48dp hit box + toggled Semantics state.
+class _VoiceGuidanceButton extends ConsumerWidget {
+  const _VoiceGuidanceButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final muted = ref.watch(mapMutedProvider);
+    final ready = ref.watch(voiceGuidanceAvailabilityProvider).value ?? true;
+    final label = !ready
+        ? 'Voice guidance unavailable'
+        : (muted ? 'Unmute voice' : 'Mute voice');
+    return Semantics(
+      label: label,
+      button: true,
+      toggled: ready ? muted : null,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: !ready
+            ? 'Voice guidance unavailable on this device'
+            : label,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: ready
+                ? () => ref.read(mapMutedProvider.notifier).state = !muted
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Icon(
+                !ready
+                    ? Icons.voice_over_off
+                    : (muted ? Icons.volume_off : Icons.volume_up),
+                color: ready ? Colors.white : Colors.white70,
+                size: 22,
+              ),
             ),
           ),
         ),

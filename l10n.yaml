@@ -1,0 +1,9 @@
+# W2-2 i18n scaffold: settings strings are extracted to ARB; the rest of the
+# app keeps its hardcoded English strings for now (documented incremental
+# plan: extract per-screen as those screens are touched).
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-dir: lib/l10n
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+nullable-getter: false

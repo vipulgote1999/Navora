@@ -14,31 +14,33 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Phone Activity + Dart<->Auto bridge.
  *
- * Dart (source of truth) pushes navigation/trips here; we mirror into
- * [CarNavState] for the car host and run the foreground service.
- * Car actions flow back to Dart over the EventChannel (polled, 1s).
+ * Dart (source of truth) pushes navigation/trips/search here; we mirror into
+ * [CarNavState] for the car host and drive the navigation foreground service.
+ * Car actions flow back to Dart over the EventChannel: FIFO queue polled at
+ * [COMMAND_POLL_INTERVAL_MS], at most one command per poll so a burst of car
+ * taps is delivered in order instead of overwriting the previous one.
  */
 class MainActivity : FlutterActivity() {
   private var commandSink: EventChannel.EventSink? = null
   private val commandHandler = Handler(Looper.getMainLooper())
-  private var lastSeenCommandAtMs: Long = 0L
 
   private val commandPoll = object : Runnable {
     override fun run() {
       val sink = commandSink
-      if (sink != null && CarNavState.lastCarCommandAtMs != lastSeenCommandAtMs &&
-        CarNavState.lastCarCommand.isNotBlank()
-      ) {
-        lastSeenCommandAtMs = CarNavState.lastCarCommandAtMs
-        sink.success(
-          mapOf(
-            "command" to CarNavState.lastCarCommand,
-            "arg" to CarNavState.lastCarCommandArg,
-            "atMs" to CarNavState.lastCarCommandAtMs,
-          ),
-        )
+      if (sink != null) {
+        // Exactly one command per poll keeps ordering deterministic.
+        val command = CarNavState.pollCarCommand()
+        if (command != null) {
+          sink.success(
+            mapOf(
+              CarBridge.KEY_COMMAND to command.command,
+              CarBridge.KEY_ARG to command.arg,
+              CarBridge.KEY_AT_MS to command.atMs,
+            ),
+          )
+        }
       }
-      commandHandler.postDelayed(this, 1000L)
+      commandHandler.postDelayed(this, COMMAND_POLL_INTERVAL_MS)
     }
   }
 
@@ -61,11 +63,15 @@ class MainActivity : FlutterActivity() {
             val dist = (args[CarBridge.KEY_DISTANCE_M] as? Number)?.toDouble() ?: 0.0
             val dur = (args[CarBridge.KEY_DURATION_S] as? Number)?.toLong() ?: 0L
             val step = (args[CarBridge.KEY_STEP_M] as? Number)?.toDouble() ?: 0.0
-            val ok = CarNavState.updateNavigation(dest, maneuver, road, dist, dur, step)
+            // W2-4 trip progress (optional; absent means 0).
+            val completion =
+              (args[CarBridge.KEY_COMPLETION_PERCENT] as? Number)?.toInt() ?: 0
+            val ok = CarNavState.updateNavigation(
+              dest, maneuver, road, dist, dur, step, completion,
+            )
             if (ok) {
-              startService(Intent(this, NavoraNavigationService::class.java).apply {
-                action = NavoraNavigationService.ACTION_START
-              })
+              // Refresh the ongoing notification with the new banner fields.
+              startNavigationService()
               result.success(true)
             } else {
               result.error("REJECTED", "payload failed car constraints", null)
@@ -73,9 +79,7 @@ class MainActivity : FlutterActivity() {
           }
           CarBridge.METHOD_CLEAR_NAVIGATION -> {
             CarNavState.clearNavigation()
-            startService(Intent(this, NavoraNavigationService::class.java).apply {
-              action = NavoraNavigationService.ACTION_STOP
-            })
+            stopNavigationService()
             result.success(true)
           }
           CarBridge.METHOD_UPDATE_TRIPS -> {
@@ -84,6 +88,28 @@ class MainActivity : FlutterActivity() {
             @Suppress("UNCHECKED_CAST")
             val raw = args?.get(CarBridge.KEY_TITLES) as? List<*>
             CarNavState.setTrips(CarBridge.sanitizeTitles(raw))
+            result.success(true)
+          }
+          CarBridge.METHOD_UPDATE_SEARCH_RESULTS -> {
+            @Suppress("UNCHECKED_CAST")
+            val args = call.arguments as? Map<*, *>
+            val query = (args?.get(CarBridge.KEY_QUERY) as? String) ?: ""
+            @Suppress("UNCHECKED_CAST")
+            val raw = args?.get(CarBridge.KEY_RESULTS) as? List<*>
+            val failed = (args?.get(CarBridge.KEY_FAILED) as? Boolean) ?: false
+            CarNavState.setSearchResults(
+              query = query,
+              results = CarBridge.sanitizeSearchResults(raw),
+              failed = failed,
+            )
+            result.success(true)
+          }
+          CarBridge.METHOD_START_NAVIGATION_SERVICE -> {
+            startNavigationService()
+            result.success(true)
+          }
+          CarBridge.METHOD_STOP_NAVIGATION_SERVICE -> {
+            stopNavigationService()
             result.success(true)
           }
           CarBridge.METHOD_GET_STATE -> {
@@ -96,6 +122,7 @@ class MainActivity : FlutterActivity() {
                 CarBridge.KEY_DISTANCE_M to CarNavState.distanceM,
                 CarBridge.KEY_DURATION_S to CarNavState.durationSec,
                 CarBridge.KEY_STEP_M to CarNavState.stepDistanceM,
+                CarBridge.KEY_COMPLETION_PERCENT to CarNavState.completionPercent,
                 CarBridge.KEY_TITLES to CarNavState.tripTitles,
                 "muted" to CarNavState.muted,
                 "lastCommand" to CarNavState.lastCarCommand,
@@ -111,7 +138,10 @@ class MainActivity : FlutterActivity() {
       .setStreamHandler(object : EventChannel.StreamHandler {
         override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
           commandSink = events
-          lastSeenCommandAtMs = CarNavState.lastCarCommandAtMs
+          // Drop commands posted before Dart attached: they were aimed at a
+          // session that never saw them, and replaying a stale End would be
+          // worse than dropping it.
+          CarNavState.clearCommandQueue()
           commandHandler.post(commandPoll)
         }
 
@@ -122,9 +152,34 @@ class MainActivity : FlutterActivity() {
       })
   }
 
+  private fun startNavigationService() {
+    runCatching {
+      startService(
+        Intent(this, NavoraNavigationService::class.java).apply {
+          action = NavoraNavigationService.ACTION_START
+        },
+      )
+    }
+  }
+
+  private fun stopNavigationService() {
+    runCatching {
+      startService(
+        Intent(this, NavoraNavigationService::class.java).apply {
+          action = NavoraNavigationService.ACTION_STOP
+        },
+      )
+    }
+  }
+
   override fun onDestroy() {
     commandHandler.removeCallbacks(commandPoll)
     commandSink = null
     super.onDestroy()
+  }
+
+  companion object {
+    /** How often a queued car command is handed to Dart (one per poll). */
+    const val COMMAND_POLL_INTERVAL_MS = 1000L
   }
 }

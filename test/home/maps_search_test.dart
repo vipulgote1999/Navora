@@ -8,8 +8,11 @@ import 'package:http/testing.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/home/places/photon_repository.dart';
 import 'package:navora/features/home/places/places_repository.dart';
+import 'package:navora/features/home/providers/map_ui_providers.dart';
+import 'package:navora/features/home/providers/search_history_provider.dart';
 import 'package:navora/features/home/widgets/assist_chips.dart';
 import 'package:navora/features/home/widgets/maps_search_bar.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 String _photonBody(String name) => jsonEncode({
       'features': [
@@ -133,5 +136,93 @@ void main() {
     );
     expect(find.textContaining('Ask Navora'), findsOneWidget);
     expect(find.textContaining('straight-line'), findsOneWidget);
+  });
+
+  group('search history wiring', () {
+    String storedEntry(String query, {double lat = 18.5, double lng = 73.9}) =>
+        jsonEncode([
+          SearchHistoryEntry(
+            query: query,
+            lat: lat,
+            lng: lng,
+            at: DateTime.fromMillisecondsSinceEpoch(1000),
+          ).toJson(),
+        ]);
+
+    Future<ProviderContainer> pumpBar(
+      WidgetTester t, {
+      Map<String, Object> prefs = const {},
+    }) async {
+      SharedPreferences.setMockInitialValues(prefs);
+      await t.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: MapsSearchBar(onMenuTap: () {})),
+          ),
+        ),
+      );
+      // Two pumps: mount, then the async prefs hydrate.
+      await t.pump();
+      await t.pump();
+      return ProviderScope.containerOf(t.element(find.byType(MapsSearchBar)));
+    }
+
+    testWidgets('selecting a suggestion records it in search history',
+        (t) async {
+      final container = await pumpBar(t);
+      container.read(searchQueryProvider.notifier).state = 'wada';
+      container.read(searchFocusProvider.notifier).state =
+          const PlaceSearchResult(
+        title: 'Shaniwar Wada',
+        subtitle: 'Pune',
+        lat: 18.52,
+        lng: 73.85,
+      );
+      await t.pump();
+      final history = container.read(searchHistoryProvider);
+      expect(history, hasLength(1));
+      expect(history.single.query, 'wada');
+      expect(history.single.lat, closeTo(18.52, 1e-9));
+      expect(history.single.lng, closeTo(73.85, 1e-9));
+    });
+
+    testWidgets('recent searches appear when the field is focused', (t) async {
+      final container = await pumpBar(
+        t,
+        prefs: {searchHistoryKey: storedEntry('fuel near me', lat: 18.51, lng: 73.91)},
+      );
+      expect(container.read(searchHistoryProvider), hasLength(1));
+      // Hidden until the field is focused.
+      expect(find.text('fuel near me'), findsNothing);
+      await t.tap(find.byType(TextField));
+      await t.pump();
+      expect(find.text('fuel near me'), findsOneWidget);
+      expect(find.bySemanticsLabel('Clear search history'), findsOneWidget);
+
+      // Tapping a recent re-runs the search at its saved location.
+      await t.tap(find.text('fuel near me'));
+      await t.pump();
+      final focus = container.read(searchFocusProvider);
+      expect(focus, isNotNull);
+      expect(focus!.title, 'fuel near me');
+      expect(focus.lat, closeTo(18.51, 1e-9));
+      expect(focus.lng, closeTo(73.91, 1e-9));
+    });
+
+    testWidgets('clear-all removes the recents list and storage', (t) async {
+      final container = await pumpBar(
+        t,
+        prefs: {searchHistoryKey: storedEntry('fuel near me', lat: 18.51, lng: 73.91)},
+      );
+      await t.tap(find.byType(TextField));
+      await t.pump();
+      expect(find.text('fuel near me'), findsOneWidget);
+      await t.tap(find.bySemanticsLabel('Clear search history'));
+      await t.pump();
+      expect(container.read(searchHistoryProvider), isEmpty);
+      expect(find.text('fuel near me'), findsNothing);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(searchHistoryKey), isNull);
+    });
   });
 }

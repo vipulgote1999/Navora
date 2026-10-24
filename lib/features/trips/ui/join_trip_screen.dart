@@ -15,7 +15,11 @@ enum JoinTripFailure { invalidCode, notFound, full, generic }
 /// No navigation state is touched here (single navigation-exit choke point);
 /// the caller only selects the returned trip.
 class JoinTripScreen extends ConsumerStatefulWidget {
-  const JoinTripScreen({super.key});
+  /// Optional code prefilled by a deep link (`navora://join/<CODE>`). When
+  /// set, the screen auto-runs the lookup so the preview appears immediately.
+  final String? initialCode;
+
+  const JoinTripScreen({super.key, this.initialCode});
 
   @override
   ConsumerState<JoinTripScreen> createState() => _JoinTripScreenState();
@@ -28,6 +32,20 @@ class _JoinTripScreenState extends ConsumerState<JoinTripScreen> {
   JoinTripFailure? _failure;
   bool _looking = false;
   bool _joining = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialCode?.trim().toUpperCase();
+    if (initial != null && initial.isNotEmpty) {
+      _codeController.text = initial;
+      // Cold-start links arrive before the first frame: look up post-frame so
+      // the preview loads without freezing the launch.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _find();
+      });
+    }
+  }
 
   @override
   void dispose() {

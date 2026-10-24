@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
+import 'package:navora/features/home/places/category_taxonomy.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/home/places/place_poi.dart';
+import 'package:navora/features/home/places/viewport.dart';
 import 'package:navora/shared/models/trip.dart';
 
 /// Camera follow behavior for the maps-home view.
@@ -43,6 +45,49 @@ final myHeadingDegProvider = StateProvider<double?>((ref) => null);
 final nearbyPoisProvider =
     StateProvider<List<PlacePoi>>((ref) => const []);
 
+/// Visible map camera centre + zoom (W1-2 viewport bias).
+///
+/// Written by [ConvoyMap] on camera idle — it READS camera state, it never
+/// starts a position listener (audit §6.13). Read by [MapsSearchBar] so
+/// Photon/Nominatim bias to the visible map and by the category query for
+/// its client-side viewport filter.
+final mapViewportProvider = StateProvider<MapViewport?>((ref) => null);
+
+/// Search bias for geocoding: visible camera centre first, then the last GPS
+/// fix, then the default Pune centre. Pure (testable).
+LatLng searchBias({MapViewport? viewport, LatLng? me}) =>
+    viewport?.center ??
+    me ??
+    const LatLng(defaultMapCenterLat, defaultMapCenterLng);
+
+/// Records the visible camera as the search viewport (camera-idle seam).
+///
+/// A null [center] (camera never moved) keeps the previous viewport.
+void recordCameraViewport(
+  WidgetRef ref, {
+  required LatLng? center,
+  required double zoom,
+}) {
+  if (center == null) return;
+  ref.read(mapViewportProvider.notifier).state =
+      MapViewport(center: center, zoom: zoom);
+}
+
+/// Category group selected from the map assist chips; null = no filter
+/// (normal nearby POIs). [ConvoyMap] re-queries the viewport when this
+/// changes.
+final poiCategoryFilterProvider = StateProvider<CategoryGroup?>((ref) => null);
+
+/// Authored OSM category taxonomy. Never throws: a missing/corrupt asset
+/// yields [CategoryTaxonomy.empty] so the category chips simply hide.
+final categoryTaxonomyProvider = FutureProvider<CategoryTaxonomy>((ref) async {
+  try {
+    return await CategoryTaxonomy.load();
+  } catch (_) {
+    return CategoryTaxonomy.empty;
+  }
+});
+
 /// Live Nominatim suggestions for the search field. Written debounced by
 /// [MapsSearchBar]; cleared on select or empty query.
 final searchResultsProvider =
@@ -71,8 +116,10 @@ final mapNativeProvider = StateProvider<bool>((ref) => true);
 /// camera for zoom-by-speed. Displayed by the speed badge (Task 6).
 final mySpeedMpsProvider = StateProvider<double?>((ref) => null);
 
-/// Voice guidance mute flag. Toggled by the drive control stack; the
-/// (future) voice engine reads it. Defaults to unmuted.
+/// Voice guidance mute flag. Toggled by the drive control stack and the nav
+/// banner; the voice guidance host (W1-4) honours it: muting flushes active
+/// speech and drops new prompts, unmuting resumes at the next threshold.
+/// Defaults to unmuted.
 final mapMutedProvider = StateProvider<bool>((ref) => false);
 
 /// Compass-reset nonce. Incremented by the drive control stack; [ConvoyMap]
@@ -88,9 +135,10 @@ Future<void> loadMapStyle(WidgetRef ref) async {
   try {
     final prefs = await SharedPreferences.getInstance();
     final name = prefs.getString(mapStyleKey);
-    final style = MapStyle.values.asNameMap()[name];
-    if (style != null) {
-      ref.read(mapStyleProvider.notifier).state = style;
+    // A stored value is authoritative: unknown ids fall back to liberty
+    // (standard) instead of silently keeping whatever was in memory.
+    if (name != null) {
+      ref.read(mapStyleProvider.notifier).state = mapStyleForId(name);
     }
   } catch (_) {
     // Offline/corrupt prefs: keep the default, never throw.

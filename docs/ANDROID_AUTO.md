@@ -33,12 +33,21 @@ Dart pushes `updateNavigation/clearNavigation/updateTrips`; car posts
 
 - No live map Surface on the head unit yet — guidance shows maneuver + ETA + step
   distance ( поворачивает DHU green). Native MapLibre SurfaceCallback is Phase 2c.
-- Search echoes the submitted query as one startable row; full Photon result lists
-  stream via `updateTrips` in Phase 2b.
-- `CarNavState` refresh is action-driven (`invalidate()` on tap); add a
-  LifecycleObserver to auto-invalidate on Dart pushes for live ETA ticking.
-- `createHostValidator` returns ALLOW_ALL (correct for DHU). Restrict to the
-  Play allowlist before store submission.
+- Live phone → car sync is wired (W0-2): `CarSyncController` pushes throttled
+  navigation snapshots (>= 2 s AND >= 20 m or step change), mirrors the trip
+  list (6-row cap) and starts/stops `NavoraNavigationService`; the ongoing
+  notification mirrors the banner (maneuver, road, distance).
+- Car search submits the query to Dart over the event channel; the phone resolves
+  Photon and pushes real rows back (`updateSearchResults`, max 5, 40/120-char
+  limits). Empty/offline states are honest (message + explicit Retry row).
+- `CarNavState` pushes auto-invalidate started car screens
+  (`invalidateOnCarStateChanges`), so live maneuver/ETA updates appear without a
+  driver tap.
+- `createHostValidator` is no longer ALLOW_ALL: debug builds keep the override
+  for the DHU/sideload testing, release builds use the Play car-host allowlist
+  (`CarHostPolicy`, JVM-tested in `CarBridgeTest.kt`). The F-Droid / sideload
+  distribution caveat is §7: only the Play-installed build is surfaced by the
+  car host launcher.
 - Background location still needs the Play Data Safety disclosure + runtime
   rationale UI before requesting `ACCESS_BACKGROUND_LOCATION`.
 

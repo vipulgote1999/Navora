@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:navora/features/auth/providers/auth_providers.dart';
+import 'package:navora/features/bookmarks/ui/bookmarks_screen.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
+import 'package:navora/features/tracks/ui/tracks_screen.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
 import 'package:navora/features/trips/ui/create_trip_screen.dart';
 import 'package:navora/features/trips/ui/join_trip_screen.dart';
 import 'package:navora/features/trips/ui/saved_trips_screen.dart';
+import 'package:navora/features/settings/settings_screen.dart';
 import 'package:navora/features/trips/ui/trip_share_card.dart';
 import 'package:navora/shared/models/trip.dart';
 import 'package:navora/shared/widgets/trip_card.dart';
@@ -150,6 +153,48 @@ class TripDrawer extends ConsumerWidget {
                   Text('($savedCount)'),
                 ],
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            key: const Key('drawer-bookmarks'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 48),
+            ),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const BookmarksScreen()),
+            ),
+            child: const Text('Bookmarks'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            key: const Key('drawer-tracks'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 48),
+            ),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const TracksScreen()),
+            ),
+            child: const Text('Tracks'),
+          ),
+          const SizedBox(height: 8),
+          Semantics(
+            label: 'Settings',
+            button: true,
+            child: OutlinedButton(
+              key: const Key('drawer-settings'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+              ),
+              onPressed: () => SettingsScreen.open(context),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.settings_outlined, size: 18),
+                  SizedBox(width: 8),
+                  Text('Settings'),
+                ],
+              ),
             ),
           ),
           if (active != null) ...[

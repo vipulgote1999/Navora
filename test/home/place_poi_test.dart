@@ -1,5 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:navora/features/home/places/category_taxonomy.dart';
+import 'package:navora/features/home/places/photon_repository.dart';
 import 'package:navora/features/home/places/place_poi.dart';
+
+const _restaurant = Category(
+  id: 'restaurant',
+  label: 'Restaurants',
+  group: 'eat',
+  icon: 'restaurant',
+  color: '#E53935',
+  marks: [OsmTag('amenity', 'restaurant')],
+);
 
 void main() {
   group('poiKindFromTags', () {
@@ -57,6 +68,141 @@ void main() {
         },
       );
       expect(parsePois({'elements': many}), hasLength(60));
+    });
+
+    test('captures OSM identity, address and curated detail tags', () {
+      final pois = parsePois({
+        'elements': [
+          {
+            'type': 'node',
+            'id': 123456,
+            'lat': 18.65,
+            'lon': 73.94,
+            'tags': {
+              'name': 'Sharma Hotel',
+              'amenity': 'restaurant',
+              'opening_hours': 'Mo-Su 10:00-23:00',
+              'phone': '+91 1234',
+              'website': 'https://sharma.example',
+              'contact:instagram': 'sharmahotel',
+              'cuisine': 'indian',
+              'wheelchair': 'yes',
+              'wikipedia': 'en:Sharma Hotel',
+              'wikidata': 'Q1234',
+              'addr:street': 'MG Road',
+              'addr:housenumber': '12',
+              'addr:city': 'Pune',
+            },
+          },
+        ],
+      });
+      final poi = pois.single;
+      expect(poi.osmType, 'N');
+      expect(poi.osmId, 123456);
+      expect(poi.hasOsmElement, isTrue);
+      expect(poi.osmRef, 'N123456');
+      expect(poi.tags?['opening_hours'], 'Mo-Su 10:00-23:00');
+      expect(poi.tags?['phone'], '+91 1234');
+      expect(poi.tags?['website'], 'https://sharma.example');
+      expect(poi.tags?['contact:instagram'], 'sharmahotel');
+      expect(poi.tags?['cuisine'], 'indian');
+      expect(poi.tags?['wheelchair'], 'yes');
+      expect(poi.wikipedia, 'en:Sharma Hotel');
+      expect(poi.wikidata, 'Q1234');
+      expect(poi.address, contains('MG Road'));
+      expect(poi.address, contains('12'));
+      expect(poi.address, contains('Pune'));
+    });
+
+    test('missing tags stay null (never fabricated)', () {
+      final pois = parsePois({
+        'elements': [
+          {
+            'type': 'node',
+            'id': 7,
+            'lat': 18.65,
+            'lon': 73.94,
+            'tags': {'name': 'Plain Shop', 'shop': 'convenience'},
+          },
+        ],
+      });
+      final poi = pois.single;
+      expect(poi.tags?['opening_hours'], isNull);
+      expect(poi.tags?['phone'], isNull);
+      expect(poi.address, isNull);
+      expect(poi.wikipedia, isNull);
+    });
+  });
+
+  group('parsePhotonPois OSM identity', () {
+    test('keeps osm_type/osm_id and the address line', () {
+      final pois = parsePhotonPois(
+        {
+          'features': [
+            {
+              'geometry': {
+                'coordinates': [73.9421, 18.6546]
+              },
+              'properties': {
+                'name': 'HP Petrol Pump',
+                'osm_type': 'N',
+                'osm_id': 4242,
+                'street': 'Nagar Road',
+                'city': 'Pune',
+                'country': 'India',
+              },
+            }
+          ]
+        },
+        category: _restaurant,
+      );
+      final poi = pois.single;
+      expect(poi.osmType, 'N');
+      expect(poi.osmId, 4242);
+      expect(poi.osmRef, 'N4242');
+      expect(poi.address, contains('Nagar Road'));
+      expect(poi.address, contains('Pune'));
+    });
+
+    test('photon feature without osm id still renders honestly', () {
+      final pois = parsePhotonPois(
+        {
+          'features': [
+            {
+              'geometry': {
+                'coordinates': [73.9, 18.5]
+              },
+              'properties': {'name': 'Nameless Element'},
+            }
+          ]
+        },
+        category: _restaurant,
+      );
+      expect(pois.single.hasOsmElement, isFalse);
+      expect(pois.single.osmId, isNull);
+    });
+  });
+
+  group('dropped pins', () {
+    test('have no OSM element and an honest label', () {
+      final pin = PlacePoi.droppedPin(lat: 18.5, lng: 73.9);
+      expect(pin.name, 'Dropped pin');
+      expect(pin.kind, 'Dropped pin');
+      expect(pin.hasOsmElement, isFalse);
+      expect(pin.osmRef, isEmpty);
+      expect(pin.address, isNull);
+      expect(pin.lat, 18.5);
+      expect(pin.lng, 73.9);
+    });
+
+    test('geocoded label is kept as the address', () {
+      final pin = PlacePoi.droppedPin(
+        lat: 18.5,
+        lng: 73.9,
+        label: 'MG Road, Pune',
+      );
+      expect(pin.name, 'Dropped pin');
+      expect(pin.address, 'MG Road, Pune');
     });
   });
 }

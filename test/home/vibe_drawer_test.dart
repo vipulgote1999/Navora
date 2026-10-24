@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:navora/features/bookmarks/ui/bookmarks_screen.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/trip_drawer.dart';
@@ -226,5 +227,14 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(SavedTripsScreen), findsOneWidget);
     expect(find.text('Weekend Ride'), findsOneWidget);
+  });
+
+  testWidgets('drawer Bookmarks opens the bookmarks screen', (t) async {
+    await _pumpDrawer(t);
+    await t.tap(find.text('Bookmarks'));
+    await t.pumpAndSettle();
+    expect(find.byType(BookmarksScreen), findsOneWidget);
+    // Saved trips stay a separate entry (Bookmarks ≠ Saved trips).
+    expect(find.text('Saved trips'), findsNothing);
   });
 }

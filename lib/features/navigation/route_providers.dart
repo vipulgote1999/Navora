@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:latlong2/latlong.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
+import 'package:navora/features/trips/data/demo_bhosari_route.dart';
+import 'package:navora/features/trips/data/demo_convoy_repository.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
 
 import 'drive_simulator.dart';
@@ -265,15 +268,87 @@ final routeProvider = FutureProvider<TripRoute?>((ref) async {
   return routes[selected.clamp(0, routes.length - 1)];
 });
 
+/// Minimal provider reader shared by widget and non-widget entry points.
+///
+/// `WidgetRef.read` and `ProviderContainer.read` both match this type, so the
+/// Android Auto bridge can reuse the exact same route/demo/exit functions the
+/// phone UI calls (single source of truth instead of a second implementation).
+typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
+
 /// Sets both route endpoints in one call (avoids a double-fetch flash).
 /// Resets the selected alternate, any transient notice, and stale
 /// [waypointsProvider] stops (new endpoints invalidate old stops).
 void setRouteEndpoints(WidgetRef ref, LatLng? origin, LatLng? destination) {
-  ref.read(routeOriginProvider.notifier).state = origin;
-  ref.read(routeDestinationProvider.notifier).state = destination;
-  ref.read(selectedRouteIndexProvider.notifier).state = 0;
-  ref.read(waypointsProvider.notifier).state = const [];
-  ref.read(routeNoticeProvider.notifier).state = null;
+  setRouteEndpointsFrom(ref.read, origin, destination);
+}
+
+/// [setRouteEndpoints] for non-widget callers (car bridge).
+void setRouteEndpointsFrom(
+  ProviderReader read,
+  LatLng? origin,
+  LatLng? destination,
+) {
+  read(routeOriginProvider.notifier).state = origin;
+  read(routeDestinationProvider.notifier).state = destination;
+  read(selectedRouteIndexProvider.notifier).state = 0;
+  read(waypointsProvider.notifier).state = const [];
+  read(routeNoticeProvider.notifier).state = null;
+}
+
+/// Starts free in-app routing to [destination] over OSRM (no keys).
+///
+/// Origin is the last GPS fix when known, else the default trip area; the
+/// caller may show a notice when true is returned (no fix). Enables follow-me
+/// so the camera tracks the user. All navigation stays in-app.
+///
+/// Shared by the vibe sheet's Navigate/Search controls and the Android Auto
+/// `selectSearchResult` command.
+bool startRouteTo(ProviderReader read, LatLng destination) {
+  final fix = read(myPositionProvider);
+  final origin = fix ?? const LatLng(defaultMapCenterLat, defaultMapCenterLng);
+  setRouteEndpointsFrom(read, origin, destination);
+  read(navigatingProvider.notifier).state = true;
+  read(mapFollowModeProvider.notifier).state = FollowMode.me;
+  return fix == null;
+}
+
+/// Starts the scripted demo convoy to Bhosari (Abhi + Bapu + Me).
+///
+/// Destination prefers the pinned search result, else the canned Bhosari
+/// coordinates. Origin is the last GPS fix when known, else the trip area.
+/// Fetches the live route; on failure the canned route backs the pacers so the
+/// demo never dies on stage. Me navigates through the normal guidance stack.
+///
+/// Returns true when the offline (canned) route backs the demo. Single entry
+/// point shared by the vibe-sheet demo button and the Android Auto `startDemo`
+/// command.
+Future<bool> startDemoConvoy(ProviderReader read) async {
+  const fallback = LatLng(defaultMapCenterLat, defaultMapCenterLng);
+  final focus = read(searchFocusProvider);
+  final dest = focus != null
+      ? LatLng(focus.lat, focus.lng)
+      : demoBhosariDestination;
+  final origin = read(myPositionProvider) ?? fallback;
+  setRouteEndpointsFrom(read, origin, dest);
+  List<LatLng> points = demoBhosariRoute.points;
+  var offline = false;
+  try {
+    final routes = await read(routesProvider.future);
+    if (routes.isNotEmpty) {
+      final selected = read(selectedRouteIndexProvider);
+      points = routes[selected.clamp(0, routes.length - 1)].points;
+    } else {
+      offline = true;
+    }
+  } catch (_) {
+    offline = true;
+  }
+  read(demoRepositoryProvider.notifier).state =
+      DemoConvoyRepository(tripId: demoTripId, routePoints: points);
+  read(selectedTripIdProvider.notifier).state = demoTripId;
+  read(navigatingProvider.notifier).state = true;
+  read(mapFollowModeProvider.notifier).state = FollowMode.me;
+  return offline;
 }
 
 /// Swaps origin and destination (Maps swap control) and refetches.
@@ -284,26 +359,35 @@ void swapRouteEndpoints(WidgetRef ref) {
 }
 
 /// Clears the route and exits navigation mode.
-void clearRoute(WidgetRef ref) {
-  ref.read(navigatingProvider.notifier).state = false;
-  ref.read(routeOriginProvider.notifier).state = null;
-  ref.read(routeDestinationProvider.notifier).state = null;
-  ref.read(waypointsProvider.notifier).state = const [];
+void clearRoute(WidgetRef ref) => clearRouteFrom(ref.read);
+
+/// [clearRoute] for non-widget callers (car bridge).
+void clearRouteFrom(ProviderReader read) {
+  read(navigatingProvider.notifier).state = false;
+  read(routeOriginProvider.notifier).state = null;
+  read(routeDestinationProvider.notifier).state = null;
+  read(waypointsProvider.notifier).state = const [];
 }
 
 /// Full navigation exit: stops the mock drive, drops a running demo
 /// convoy (override + selection), then clears the route and follow mode.
 ///
 /// Every End/X control must route through here so no demo residue or
-/// stray timers survive guidance.
-void exitNavigation(WidgetRef ref) {
-  ref.read(driveSimulatorProvider).stop();
-  ref.read(simulatingProvider.notifier).state = false;
+/// stray timers survive guidance (audit §6.9 - the car End included).
+void exitNavigation(WidgetRef ref) => exitNavigationFrom(ref.read);
+
+/// [exitNavigation] for non-widget callers (Android Auto command dispatcher).
+///
+/// Thin wrapper over the same body as the widget entry so the two can never
+/// drift: the car End must clear exactly what the phone End clears.
+void exitNavigationFrom(ProviderReader read) {
+  read(driveSimulatorProvider).stop();
+  read(simulatingProvider.notifier).state = false;
   // Dispose the demo repo (cancels the pacer timer + closes its stream)
   // before dropping the override so nothing ticks after exit.
-  ref.read(demoRepositoryProvider)?.dispose();
-  ref.read(demoRepositoryProvider.notifier).state = null;
-  ref.read(selectedTripIdProvider.notifier).state = null;
-  clearRoute(ref);
-  ref.read(mapFollowModeProvider.notifier).state = FollowMode.none;
+  read(demoRepositoryProvider)?.dispose();
+  read(demoRepositoryProvider.notifier).state = null;
+  read(selectedTripIdProvider.notifier).state = null;
+  clearRouteFrom(read);
+  read(mapFollowModeProvider.notifier).state = FollowMode.none;
 }

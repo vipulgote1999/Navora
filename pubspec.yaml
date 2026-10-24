@@ -50,6 +50,24 @@ dependencies:
   share_plus: ^10.0.0
   shared_preferences: ^2.2.0
   maplibre_gl: ^0.27.1
+  # W1-4 turn-by-turn voice guidance: on-device Android TTS engine,
+  # keyless and offline-capable (no network service, no paid API).
+  flutter_tts: ^4.2.5
+  # W1-5 deep links + honest offline state: both plugins are free/keyless
+  # (no account, no API key): app_links delivers cold/warm VIEW intents,
+  # connectivity_plus exposes the network-type stream for the offline banner.
+  app_links: ^6.4.0
+  connectivity_plus: ^6.1.0
+  # W2-1 tracks: free MIT XML codec for GPX/GeoJSON round-trips and a free,
+  # keyless local file picker for GPX import (no account, no cloud service).
+  xml: ^6.5.0
+  file_picker: ^8.1.7
+  # W2-2 settings/i18n: Flutter SDK localization delegates + intl formatting
+  # (both free, SDK-pinned) and keyless keep-screen-on during guidance.
+  flutter_localizations:
+    sdk: flutter
+  intl: ^0.20.2
+  wakelock_plus: ^1.2.10
 
 dev_dependencies:
   flutter_test:
@@ -68,10 +86,19 @@ dev_dependencies:
 # The following section is specific to Flutter packages.
 flutter:
 
+  # W2-2 i18n scaffold: generate lib/l10n/app_localizations*.dart from the
+  # ARB templates (en is the only shipped locale for now).
+  generate: true
+
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # Authored OSM category taxonomy (W1-2 category browse); see
+  # lib/features/home/places/category_taxonomy.dart.
+  assets:
+    - assets/categories/categories.json
 
   # To add assets to your application, add an assets section, like this:
   # assets:

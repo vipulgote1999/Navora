@@ -7,6 +7,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/tracking/location_permission.dart';
 import 'package:navora/features/navigation/route_providers.dart';
+import 'package:navora/features/settings/settings_providers.dart';
+import 'package:navora/features/settings/units.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Google Maps directions deep link for the default trip area (preserved
@@ -170,6 +172,7 @@ class MapFabs extends ConsumerWidget {
     required VoidCallback? onPressed,
     String? heroTag,
     String? tooltip,
+    bool? toggled,
   }) {
     final button = FloatingActionButton.small(
       heroTag: heroTag,
@@ -179,7 +182,12 @@ class MapFabs extends ConsumerWidget {
       onPressed: onPressed,
       child: Icon(icon),
     );
-    final labeled = Semantics(label: label, button: true, child: button);
+    final labeled = Semantics(
+      label: label,
+      button: true,
+      toggled: toggled,
+      child: button,
+    );
     final boxed = ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
       child: Center(child: labeled),
@@ -195,6 +203,12 @@ class MapFabs extends ConsumerWidget {
     // tooltips, sound toggle, compass reset, recenter).
     final navigating = ref.watch(navigatingProvider);
     final muted = ref.watch(mapMutedProvider);
+    // W2-2: compass reset can be hidden by the settings row (Organic Maps
+    // keeps the compass optional); defaults on so explore behaviour is
+    // unchanged.
+    final compassEnabled = ref.watch(
+      settingsProvider.select((settings) => settings.compassEnabled),
+    );
     if (!navigating) {
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -256,17 +270,22 @@ class MapFabs extends ConsumerWidget {
           label: muted ? 'Unmute voice' : 'Mute voice',
           icon: muted ? Icons.volume_off : Icons.volume_up,
           heroTag: 'sound-toggle',
+          // W1-4: the toggle state is exposed to screen readers; the voice
+          // host honours the same flag (mute flushes active speech).
+          toggled: muted,
           onPressed: () =>
               ref.read(mapMutedProvider.notifier).state = !muted,
         ),
-        const SizedBox(height: 12),
-        _control(
-          label: 'Reset north',
-          icon: Icons.explore,
-          heroTag: 'compass-reset',
-          onPressed: () =>
-              ref.read(compassResetNonceProvider.notifier).state++,
-        ),
+        if (compassEnabled) ...[
+          const SizedBox(height: 12),
+          _control(
+            label: 'Reset north',
+            icon: Icons.explore,
+            heroTag: 'compass-reset',
+            onPressed: () =>
+                ref.read(compassResetNonceProvider.notifier).state++,
+          ),
+        ],
         const SizedBox(height: 12),
         _control(
           label: 'My location',
@@ -358,13 +377,19 @@ class NavSpeedPill extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final navigating = ref.watch(navigatingProvider);
     final speed = ref.watch(mySpeedMpsProvider);
+    // W2-2: units come from the settings' single distance formatter; the
+    // metric default keeps the historical `42 km/h` wording.
+    final formatter = ref.watch(distanceFormatterProvider);
     // Google Maps: the speed circle stays on for the whole drive, showing
     // `0 km/h` at standstill (evidence maps-active3.png) — it hides only
     // when not navigating (explore behavior unchanged).
     if (!navigating) return const SizedBox.shrink();
-    final kmh = speed == null ? 0 : (speed * 3.6).round();
+    final speedLabel = formatter.formatSpeed(speed ?? 0);
+    final unitWords = formatter.unitSystem == UnitSystem.metric
+        ? 'kilometres per hour'
+        : 'miles per hour';
     return Semantics(
-      label: 'Current speed $kmh kilometres per hour',
+      label: 'Current speed $speedLabel $unitWords',
       excludeSemantics: true,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -380,7 +405,7 @@ class NavSpeedPill extends ConsumerWidget {
           ],
         ),
         child: Text(
-          '$kmh km/h',
+          speedLabel,
           style: const TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.w700,

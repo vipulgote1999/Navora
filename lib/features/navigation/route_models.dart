@@ -1,4 +1,5 @@
 import 'package:latlong2/latlong.dart';
+import 'package:navora/features/settings/units.dart';
 
 /// One turn-by-turn instruction from OSRM (`steps=true`).
 class RouteStep {
@@ -200,17 +201,17 @@ TripRoute? _parseOneRoute(Map<String, dynamic> first) {
 }
 
 /// Header label for a route: `2.3 km · ~5 min`.
-String formatRouteLabel(TripRoute route) {
-  final km = route.distanceM / 1000;
-  final mins = (route.durationS / 60).round();
-  return '${km.toStringAsFixed(1)} km · ~$mins min';
-}
+///
+/// Delegates to [DistanceFormatter.metric] so the map pill, route sheet and
+/// settings units can never drift (audit §6.4).
+String formatRouteLabel(TripRoute route) => DistanceFormatter.metric
+    .formatRouteLabel(route.distanceM, route.durationS);
 
 /// Short distance label for one step: `350 m` under 1 km, else `1.2 km`.
-String formatStepDistance(double meters) {
-  if (meters < 1000) return '${meters.round()} m';
-  return '${(meters / 1000).toStringAsFixed(1)} km';
-}
+///
+/// Delegates to the single [DistanceFormatter] source.
+String formatStepDistance(double meters) =>
+    DistanceFormatter.metric.formatDistance(meters);
 
 /// Long duration label, Maps-style: `45 min`, `1 hr 18 min`.
 String formatLongDuration(double seconds) {
@@ -365,9 +366,9 @@ double minDistanceToRouteM(TripRoute route, LatLng pos) {
 /// the sheet never drift. No toll segment — OSRM exposes no toll data.
 String routePillLabel(TripRoute route) {
   final mins = (route.durationS / 60).round();
-  final km = (route.distanceM / 1000).toStringAsFixed(1);
+  final distance = DistanceFormatter.metric.formatKilometres(route.distanceM);
   final via = routeViaName(route);
-  return via.isEmpty ? '$mins min · $km km' : '$mins min · $km km $via';
+  return via.isEmpty ? '$mins min · $distance' : '$mins min · $distance $via';
 }
 
 /// Anchor for a route's on-map pill: the middle vertex.

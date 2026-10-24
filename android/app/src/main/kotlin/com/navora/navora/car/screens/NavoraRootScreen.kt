@@ -10,12 +10,18 @@ import androidx.car.app.model.PlaceListMapTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import com.navora.navora.car.CarNavState
+import com.navora.navora.car.invalidateOnCarStateChanges
 
 /**
  * Car root: trips that can be started from the head unit.
  * Distraction-safe: max 6 rows, no text entry while driving (see Search screen).
  */
 class NavoraRootScreen(carContext: CarContext) : Screen(carContext) {
+  init {
+    // Live trip list + resume row as Dart pushes updates.
+    invalidateOnCarStateChanges()
+  }
+
   override fun onGetTemplate(): Template {
     val trips = CarNavState.tripTitles.take(CarNavState.MAX_TRIPS)
     val list = ItemList.Builder()

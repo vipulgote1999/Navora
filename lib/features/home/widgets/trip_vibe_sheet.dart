@@ -14,9 +14,15 @@ import 'package:navora/features/navigation/route_icons.dart';
 import 'package:navora/features/navigation/route_models.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 import 'package:navora/features/navigation/routing_repository.dart';
-import 'package:navora/features/trips/data/demo_bhosari_route.dart';
+import 'package:navora/features/tracks/data/track_models.dart';
+import 'package:navora/features/tracks/providers/track_providers.dart';
+import 'package:navora/features/tracks/ui/tracks_screen.dart'
+    show formatTrackDistance, formatTrackDuration;
 import 'package:navora/features/trips/data/demo_convoy_repository.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
+import 'package:navora/features/bookmarks/providers/bookmark_providers.dart';
+import 'package:navora/features/trips/ui/trip_share_card.dart';
+import 'package:navora/shared/models/bookmark.dart';
 import 'package:navora/shared/models/live_position.dart';
 import 'package:navora/shared/models/trip.dart';
 import 'package:navora/shared/widgets/trip_card.dart';
@@ -38,18 +44,13 @@ class TripVibeSheet extends ConsumerWidget {
 
   /// Starts free in-app routing to [destination] over OSRM (no keys).
   ///
-  /// Origin is the last GPS fix when known, else the default trip area
-  /// (with a SnackBar saying so). Enables follow-me so the camera tracks
-  /// the user. All navigation stays in-app — nothing here opens an
-  /// external maps app.
+  /// Delegates to the shared [startRouteTo] entry (same one the Android Auto
+  /// search-row command uses): origin is the last GPS fix when known, else
+  /// the default trip area (with a SnackBar saying so). Enables follow-me so
+  /// the camera tracks the user. All navigation stays in-app.
   void _startRoute(WidgetRef ref, LatLng destination, BuildContext context) {
-    final origin = ref.read(myPositionProvider) ??
-        const LatLng(defaultMapCenterLat, defaultMapCenterLng);
-    setRouteEndpoints(ref, origin, destination);
-    ref.read(routeNoticeProvider.notifier).state = null;
-    ref.read(navigatingProvider.notifier).state = true;
-    ref.read(mapFollowModeProvider.notifier).state = FollowMode.me;
-    if (ref.read(myPositionProvider) == null && context.mounted) {
+    final noFix = startRouteTo(ref.read, destination);
+    if (noFix && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('No GPS fix — routing from trip area'),
@@ -60,39 +61,11 @@ class TripVibeSheet extends ConsumerWidget {
 
   /// Starts the scripted demo convoy to Bhosari (Abhi + Bapu + Me).
   ///
-  /// Destination prefers the pinned search result, else the canned
-  /// Bhosari coords. Origin is the last GPS fix when known, else the
-  /// trip area. Fetches the live route; on failure the canned route
-  /// backs the pacers so the demo never dies on stage. Me navigates
-  /// through the normal guidance stack.
+  /// Delegates to the shared [startDemoConvoy] entry so the sheet button and
+  /// the Android Auto `startDemo` command can never drift. Returns whether
+  /// the canned (offline) route backed the demo, which this button reports.
   Future<void> _startDemo(WidgetRef ref, BuildContext context) async {
-    const fallback =
-        LatLng(defaultMapCenterLat, defaultMapCenterLng);
-    final focus = ref.read(searchFocusProvider);
-    final dest = focus != null
-        ? LatLng(focus.lat, focus.lng)
-        : demoBhosariDestination;
-    final origin = ref.read(myPositionProvider) ?? fallback;
-    setRouteEndpoints(ref, origin, dest);
-    ref.read(routeNoticeProvider.notifier).state = null;
-    List<LatLng> points = demoBhosariRoute.points;
-    var offline = false;
-    try {
-      final routes = await ref.read(routesProvider.future);
-      if (routes.isNotEmpty) {
-        final selected = ref.read(selectedRouteIndexProvider);
-        points = routes[selected.clamp(0, routes.length - 1)].points;
-      } else {
-        offline = true;
-      }
-    } catch (_) {
-      offline = true;
-    }
-    ref.read(demoRepositoryProvider.notifier).state =
-        DemoConvoyRepository(tripId: demoTripId, routePoints: points);
-    ref.read(selectedTripIdProvider.notifier).state = demoTripId;
-    ref.read(navigatingProvider.notifier).state = true;
-    ref.read(mapFollowModeProvider.notifier).state = FollowMode.me;
+    final offline = await startDemoConvoy(ref.read);
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -316,20 +289,21 @@ class TripVibeSheet extends ConsumerWidget {
                         ),
                         child: const Text('Navigate'),
                       ),
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(48, 48),
+                      Semantics(
+                        button: true,
+                        label: 'Share trip invite',
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                          ),
+                          // Same QR/deep-link card the trip drawer uses.
+                          onPressed: resolved == null
+                              ? null
+                              : () => unawaited(
+                                    showTripShareSheet(context, resolved),
+                                  ),
+                          child: const Text('Share'),
                         ),
-                        onPressed: resolved == null
-                            ? null
-                            : () async {
-                                try {
-                                  await Share.share(shareTextFor(resolved));
-                                } catch (_) {
-                                  // No share target: stay on the map, never crash.
-                                }
-                              },
-                        child: const Text('Share'),
                       ),
                       Semantics(
                         button: true,
@@ -360,6 +334,8 @@ class TripVibeSheet extends ConsumerWidget {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 4),
+                  _TripMemory(trip: resolved),
                   const SizedBox(height: 8),
                   if (tripsAsync.hasError)
                     Row(
@@ -392,6 +368,112 @@ class TripVibeSheet extends ConsumerWidget {
               ],
             ),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// W2-1 trip memory: tracks recorded for the active trip (tagged via
+/// [TrackRecorder.start]) plus a record toggle for this trip.
+///
+/// Recording is deliberately independent of guidance: the recorder keeps
+/// running when navigation End runs (audit §6.9) — only this toggle (or the
+/// map chip) stops it. Tracks is a single 48 dp action with toggled semantics.
+class _TripMemory extends ConsumerWidget {
+  final Trip? trip;
+
+  const _TripMemory({required this.trip});
+
+  Future<void> _toggle(BuildContext context, WidgetRef ref, Trip trip) async {
+    final recorder = ref.read(trackRecorderProvider);
+    final messenger = ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar();
+    if (recorder.isRecording) {
+      final points = [for (final point in recorder.points) point.latLng];
+      final track = await finishTrackRecording(ref);
+      if (track == null) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Too short — track discarded')),
+        );
+        return;
+      }
+      ref.read(trackOverlayProvider.notifier).state = points;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Trip track saved · ${formatTrackDistance(track.stats.distanceM)} '
+            '· ${formatTrackDuration(track.stats.durationS)}',
+          ),
+        ),
+      );
+      return;
+    }
+    recorder.start(tripId: trip.id, name: '${trip.name} track');
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Recording trip track')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final trip = this.trip;
+    if (trip == null) return const SizedBox.shrink();
+    final tracks = ref.watch(tracksProvider).value ?? const <Track>[];
+    final memory = tracksForTrip(tracks, trip.id);
+    final recorder = ref.read(trackRecorderProvider);
+    return ListenableBuilder(
+      listenable: recorder,
+      builder: (context, _) {
+        final recordingThis =
+            recorder.isRecording && recorder.tripId == trip.id;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Trip memory',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                Semantics(
+                  label: recordingThis
+                      ? 'Stop recording this trip track'
+                      : 'Record track for ${trip.name}',
+                  toggled: recordingThis,
+                  button: true,
+                  container: true,
+                  excludeSemantics: true,
+                  onTap: () => _toggle(context, ref, trip),
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    onPressed: () => _toggle(context, ref, trip),
+                    icon: Icon(
+                      recordingThis
+                          ? Icons.stop
+                          : Icons.fiber_manual_record,
+                    ),
+                    label: Text(recordingThis ? 'Stop' : 'Record'),
+                  ),
+                ),
+              ],
+            ),
+            if (memory.isEmpty)
+              const Text('No tracks recorded for this trip.')
+            else
+              for (final track in memory.take(3))
+                Text(
+                  '${track.name} · '
+                  '${formatTrackDistance(track.stats.distanceM)} · '
+                  '${formatTrackDuration(track.stats.durationS)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+          ],
         );
       },
     );
@@ -901,6 +983,44 @@ class _RouteSection extends ConsumerWidget {
                             } catch (_) {
                               // No share target: stay on the map.
                             }
+                          },
+                  ),
+                ),
+                Semantics(
+                  label: 'Save route',
+                  button: true,
+                  child: IconButton(
+                    icon: const Icon(Icons.add_road_outlined),
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    tooltip: 'Save route',
+                    onPressed: destination == null
+                        ? null
+                        : () async {
+                            final origin = ref.read(routeOriginProvider);
+                            final savedDestination =
+                                ref.read(routeDestinationProvider);
+                            if (origin == null || savedDestination == null) {
+                              return;
+                            }
+                            final label =
+                                _destinationLabel(savedDestination, searchPlace);
+                            await ref
+                                .read(bookmarksProvider.notifier)
+                                .addRoute(SavedRoute(
+                                  id: newSavedRouteId(),
+                                  name: 'Route to $label',
+                                  origin: origin,
+                                  destination: savedDestination,
+                                  waypoints: ref.read(waypointsProvider),
+                                  mode: ref.read(routeModeProvider).name,
+                                ));
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Route saved')),
+                            );
                           },
                   ),
                 ),

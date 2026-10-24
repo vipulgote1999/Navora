@@ -130,4 +130,166 @@ void main() {
       expect(ok, isFalse);
     });
   });
+
+  // W0-2: the live bridge (CarSyncController/CarCommandDispatcher) extends the
+  // Dart<->Kotlin contract. Every name below must exist verbatim in
+  // android/app/src/main/kotlin/com/navora/navora/car/CarBridge.kt.
+  group('W0-2 bridge contract (must match CarBridge.kt / CarNavState.kt)', () {
+    test('service + search + event-channel names mirror native', () {
+      expect(CarChannel.methodSearchResults, 'updateSearchResults');
+      expect(CarChannel.methodServiceStart, 'startNavigationService');
+      expect(CarChannel.methodServiceStop, 'stopNavigationService');
+      expect(CarChannel.eventChannelName, 'navora/car/commands');
+      expect(CarChannel.keyCommand, 'command');
+      expect(CarChannel.keyArg, 'arg');
+      expect(CarChannel.keyAtMs, 'atMs');
+      expect(CarNavigationSnapshot.keySearchQuery, 'query');
+      expect(CarNavigationSnapshot.keySearchResults, 'results');
+      expect(CarNavigationSnapshot.keySearchFailed, 'failed');
+    });
+
+    test('car command names mirror native', () {
+      expect(CarChannel.cmdSelectTrip, 'selectTrip');
+      expect(CarChannel.cmdSearch, 'search');
+      expect(CarChannel.cmdStartDemo, 'startDemo');
+      expect(CarChannel.cmdEndNavigation, 'endNavigation');
+      expect(CarChannel.cmdToggleMute, 'toggleMute');
+      expect(CarChannel.cmdSelectSearchResult, 'selectSearchResult');
+    });
+
+    test('CarCommand.tryParse accepts the native payload, rejects junk', () {
+      final command = CarCommand.tryParse({
+        'command': 'selectTrip',
+        'arg': 'trip_1',
+        'atMs': 42,
+      });
+      expect(command, isNotNull);
+      expect(command!.command, 'selectTrip');
+      expect(command.arg, 'trip_1');
+      expect(command.atMs, 42);
+      expect(CarCommand.tryParse(null), isNull);
+      expect(CarCommand.tryParse('selectTrip'), isNull);
+      expect(CarCommand.tryParse({'arg': 'missing command'}), isNull);
+      expect(CarCommand.tryParse({'command': '  '}), isNull);
+      expect(
+        CarCommand.tryParse({'command': 'endNavigation'})!.arg,
+        '',
+      );
+    });
+
+    test('CarSearchResult sanitizes to car limits (40/120/5)', () {
+      final long = List.filled(200, 'A').join();
+      final rows = [
+        for (var i = 0; i < 8; i++)
+          CarSearchResult(
+            title: 'Place $i',
+            subtitle: 'Street $i, Pune',
+            lat: 18.5 + i.toDouble() / 100,
+            lng: 73.9,
+          ),
+      ];
+      final maps = CarSearchResult.sanitizeList(rows);
+      expect(maps, hasLength(CarSearchResult.maxResults));
+      expect(maps.first[CarNavigationSnapshot.keySearchTitle], 'Place 0');
+
+      final bad = CarSearchResult(
+        title: 'Nowhere',
+        subtitle: '',
+        lat: 200,
+        lng: -400,
+      );
+      expect(bad.isValid, isFalse);
+      expect(CarSearchResult.sanitizeList([bad]), isEmpty);
+
+      final longRow = CarSearchResult(
+        title: '  $long  ',
+        subtitle: long,
+        lat: 18.6,
+        lng: 73.9,
+      );
+      final map = longRow.toMap();
+      expect(
+        (map[CarNavigationSnapshot.keySearchTitle] as String).length,
+        CarNavigationSnapshot.maxTitleChars,
+      );
+      expect(
+        (map[CarNavigationSnapshot.keySearchSubtitle] as String).length,
+        CarNavigationSnapshot.maxTextChars,
+      );
+    });
+
+    test('updateSearchResults sends the sanitized payload', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel(CarChannel.methodChannelName),
+        (call) async {
+          calls.add(call);
+          return true;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel(CarChannel.methodChannelName), null);
+      });
+      final channel = CarChannel();
+      final ok = await channel.updateSearchResults(
+        query: 'Alandi',
+        results: const [
+          CarSearchResult(
+            title: 'Alandi',
+            subtitle: 'Alandi, Pune',
+            lat: 18.6777,
+            lng: 73.8989,
+          ),
+        ],
+        failed: false,
+      );
+      expect(ok, isTrue);
+      expect(calls.single.method, 'updateSearchResults');
+      final args = calls.single.arguments as Map;
+      expect(args[CarNavigationSnapshot.keySearchQuery], 'Alandi');
+      expect(args[CarNavigationSnapshot.keySearchFailed], isFalse);
+      final results = args[CarNavigationSnapshot.keySearchResults] as List;
+      expect(results, hasLength(1));
+      expect((results.single as Map)['title'], 'Alandi');
+    });
+
+    test('service methods return false when no host handles them', () async {
+      final channel = CarChannel();
+      expect(await channel.startNavigationService(), isFalse);
+      expect(await channel.stopNavigationService(), isFalse);
+    });
+
+    test('commands stream parses native events and swallows stream errors',
+        () async {
+      final parsed = CarChannel(
+        eventChannel: _FakeEventChannel(Stream<dynamic>.fromIterable([
+          {'command': 'toggleMute', 'arg': '', 'atMs': 1},
+          {'command': 'endNavigation', 'arg': '', 'atMs': 2},
+        ])),
+      );
+      final commands = await parsed.commands.toList();
+      expect(commands.map((c) => c.command), ['toggleMute', 'endNavigation']);
+
+      final failing = CarChannel(
+        eventChannel: _FakeEventChannel(
+          Stream<dynamic>.error(PlatformException(code: 'NO_HOST')),
+        ),
+      );
+      expect(await failing.commands.toList(), isEmpty);
+    });
+  });
+}
+
+/// EventChannel test double: lets the bridge test feed raw native payloads
+/// without a platform host.
+class _FakeEventChannel extends EventChannel {
+  _FakeEventChannel(this._events) : super('navora/car/commands#fake');
+
+  final Stream<dynamic> _events;
+
+  @override
+  Stream<dynamic> receiveBroadcastStream([dynamic arguments]) => _events;
 }

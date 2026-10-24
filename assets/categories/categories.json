@@ -1,0 +1,709 @@
+{
+  "version": 1,
+  "description": "Navora POI category taxonomy. Authored from OpenStreetMap wiki tag conventions; not copied from Organic Maps assets. Each category's first tag is the primary Photon osm_tag filter, later ones are secondary fallbacks (at most 2).",
+  "groups": [
+    {
+      "id": "eat",
+      "label": "Food",
+      "icon": "restaurant",
+      "color": "#E53935",
+      "featured": true
+    },
+    {
+      "id": "food",
+      "label": "Groceries",
+      "icon": "local_grocery_store",
+      "color": "#43A047",
+      "featured": true
+    },
+    {
+      "id": "transport",
+      "label": "Transport",
+      "icon": "directions_bus",
+      "color": "#1E88E5",
+      "featured": true
+    },
+    {
+      "id": "fuel",
+      "label": "Fuel",
+      "icon": "local_gas_station",
+      "color": "#F4511E",
+      "featured": true
+    },
+    {
+      "id": "parking",
+      "label": "Parking",
+      "icon": "local_parking",
+      "color": "#546E7A",
+      "featured": true
+    },
+    {
+      "id": "shopping",
+      "label": "Shopping",
+      "icon": "shopping_bag",
+      "color": "#8E24AA",
+      "featured": true
+    },
+    {
+      "id": "hotel",
+      "label": "Hotels",
+      "icon": "hotel",
+      "color": "#3949AB",
+      "featured": true
+    },
+    {
+      "id": "tourism",
+      "label": "Tourism",
+      "icon": "attractions",
+      "color": "#00897B",
+      "featured": true
+    },
+    {
+      "id": "atm",
+      "label": "ATMs",
+      "icon": "atm",
+      "color": "#F9A825",
+      "featured": true
+    },
+    {
+      "id": "bank",
+      "label": "Banks",
+      "icon": "account_balance",
+      "color": "#6D4C41",
+      "featured": true
+    },
+    {
+      "id": "health",
+      "label": "Health",
+      "icon": "local_hospital",
+      "color": "#D81B60",
+      "featured": true
+    },
+    {
+      "id": "pharmacy",
+      "label": "Pharmacy",
+      "icon": "local_pharmacy",
+      "color": "#00ACC1",
+      "featured": true
+    },
+    {
+      "id": "charging",
+      "label": "EV charging",
+      "icon": "ev_station",
+      "color": "#7CB342",
+      "featured": true
+    },
+    {
+      "id": "emergency",
+      "label": "Emergency",
+      "icon": "local_police",
+      "color": "#C62828",
+      "featured": false
+    },
+    {
+      "id": "services",
+      "label": "Services",
+      "icon": "handyman",
+      "color": "#616161",
+      "featured": false
+    },
+    {
+      "id": "nature",
+      "label": "Nature",
+      "icon": "park",
+      "color": "#2E7D32",
+      "featured": false
+    },
+    {
+      "id": "worship",
+      "label": "Worship",
+      "icon": "church",
+      "color": "#5E35B1",
+      "featured": false
+    },
+    {
+      "id": "toilets",
+      "label": "Toilets",
+      "icon": "wc",
+      "color": "#455A64",
+      "featured": false
+    },
+    {
+      "id": "water",
+      "label": "Drinking water",
+      "icon": "water_drop",
+      "color": "#039BE5",
+      "featured": false
+    }
+  ],
+  "categories": [
+    {
+      "id": "restaurant",
+      "label": "Restaurants",
+      "group": "eat",
+      "icon": "restaurant",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "restaurant"
+        }
+      ]
+    },
+    {
+      "id": "fast_food",
+      "label": "Fast food",
+      "group": "eat",
+      "icon": "fastfood",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "fast_food"
+        }
+      ]
+    },
+    {
+      "id": "food_court",
+      "label": "Food courts",
+      "group": "eat",
+      "icon": "restaurant_menu",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "food_court"
+        }
+      ]
+    },
+    {
+      "id": "bar",
+      "label": "Bars & pubs",
+      "group": "eat",
+      "icon": "local_bar",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "bar"
+        },
+        {
+          "key": "amenity",
+          "value": "pub"
+        }
+      ]
+    },
+    {
+      "id": "supermarket",
+      "label": "Supermarkets",
+      "group": "food",
+      "icon": "local_grocery_store",
+      "tags": [
+        {
+          "key": "shop",
+          "value": "supermarket"
+        }
+      ]
+    },
+    {
+      "id": "convenience",
+      "label": "Convenience stores",
+      "group": "food",
+      "icon": "storefront",
+      "tags": [
+        {
+          "key": "shop",
+          "value": "convenience"
+        }
+      ]
+    },
+    {
+      "id": "bakery",
+      "label": "Bakeries",
+      "group": "food",
+      "icon": "bakery_dining",
+      "tags": [
+        {
+          "key": "shop",
+          "value": "bakery"
+        }
+      ]
+    },
+    {
+      "id": "bus_stop",
+      "label": "Bus stops",
+      "group": "transport",
+      "icon": "directions_bus",
+      "tags": [
+        {
+          "key": "highway",
+          "value": "bus_stop"
+        }
+      ]
+    },
+    {
+      "id": "railway_station",
+      "label": "Railway stations",
+      "group": "transport",
+      "icon": "train",
+      "tags": [
+        {
+          "key": "railway",
+          "value": "station"
+        },
+        {
+          "key": "railway",
+          "value": "halt"
+        }
+      ]
+    },
+    {
+      "id": "taxi",
+      "label": "Taxi ranks",
+      "group": "transport",
+      "icon": "local_taxi",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "taxi"
+        }
+      ]
+    },
+    {
+      "id": "airport",
+      "label": "Airports",
+      "group": "transport",
+      "icon": "flight",
+      "tags": [
+        {
+          "key": "aeroway",
+          "value": "aerodrome"
+        }
+      ]
+    },
+    {
+      "id": "fuel",
+      "label": "Fuel stations",
+      "group": "fuel",
+      "icon": "local_gas_station",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "fuel"
+        }
+      ]
+    },
+    {
+      "id": "parking",
+      "label": "Parking",
+      "group": "parking",
+      "icon": "local_parking",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "parking"
+        },
+        {
+          "key": "amenity",
+          "value": "motorcycle_parking"
+        },
+        {
+          "key": "amenity",
+          "value": "bicycle_parking"
+        }
+      ]
+    },
+    {
+      "id": "mall",
+      "label": "Shopping centres",
+      "group": "shopping",
+      "icon": "local_mall",
+      "tags": [
+        {
+          "key": "shop",
+          "value": "mall"
+        },
+        {
+          "key": "shop",
+          "value": "department_store"
+        }
+      ]
+    },
+    {
+      "id": "clothes",
+      "label": "Clothing",
+      "group": "shopping",
+      "icon": "checkroom",
+      "tags": [
+        {
+          "key": "shop",
+          "value": "clothes"
+        }
+      ]
+    },
+    {
+      "id": "electronics",
+      "label": "Electronics",
+      "group": "shopping",
+      "icon": "devices",
+      "tags": [
+        {
+          "key": "shop",
+          "value": "electronics"
+        }
+      ]
+    },
+    {
+      "id": "marketplace",
+      "label": "Markets",
+      "group": "shopping",
+      "icon": "storefront",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "marketplace"
+        }
+      ]
+    },
+    {
+      "id": "hotel",
+      "label": "Hotels",
+      "group": "hotel",
+      "icon": "hotel",
+      "tags": [
+        {
+          "key": "tourism",
+          "value": "hotel"
+        },
+        {
+          "key": "tourism",
+          "value": "motel"
+        }
+      ]
+    },
+    {
+      "id": "guest_house",
+      "label": "Guest houses",
+      "group": "hotel",
+      "icon": "holiday_village",
+      "tags": [
+        {
+          "key": "tourism",
+          "value": "guest_house"
+        }
+      ]
+    },
+    {
+      "id": "hostel",
+      "label": "Hostels",
+      "group": "hotel",
+      "icon": "bed",
+      "tags": [
+        {
+          "key": "tourism",
+          "value": "hostel"
+        }
+      ]
+    },
+    {
+      "id": "attraction",
+      "label": "Attractions",
+      "group": "tourism",
+      "icon": "attractions",
+      "tags": [
+        {
+          "key": "tourism",
+          "value": "attraction"
+        }
+      ]
+    },
+    {
+      "id": "museum",
+      "label": "Museums",
+      "group": "tourism",
+      "icon": "museum",
+      "tags": [
+        {
+          "key": "tourism",
+          "value": "museum"
+        }
+      ]
+    },
+    {
+      "id": "viewpoint",
+      "label": "Viewpoints",
+      "group": "tourism",
+      "icon": "visibility",
+      "tags": [
+        {
+          "key": "tourism",
+          "value": "viewpoint"
+        }
+      ]
+    },
+    {
+      "id": "artwork",
+      "label": "Public art",
+      "group": "tourism",
+      "icon": "palette",
+      "tags": [
+        {
+          "key": "tourism",
+          "value": "artwork"
+        }
+      ]
+    },
+    {
+      "id": "atm",
+      "label": "ATMs",
+      "group": "atm",
+      "icon": "atm",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "atm"
+        }
+      ]
+    },
+    {
+      "id": "bank",
+      "label": "Banks",
+      "group": "bank",
+      "icon": "account_balance",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "bank"
+        },
+        {
+          "key": "amenity",
+          "value": "bureau_de_change"
+        }
+      ]
+    },
+    {
+      "id": "hospital",
+      "label": "Hospitals",
+      "group": "health",
+      "icon": "local_hospital",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "hospital"
+        },
+        {
+          "key": "healthcare",
+          "value": "hospital"
+        }
+      ]
+    },
+    {
+      "id": "clinic",
+      "label": "Clinics",
+      "group": "health",
+      "icon": "medical_services",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "clinic"
+        },
+        {
+          "key": "healthcare",
+          "value": "clinic"
+        }
+      ]
+    },
+    {
+      "id": "dentist",
+      "label": "Dentists",
+      "group": "health",
+      "icon": "medical_services",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "dentist"
+        },
+        {
+          "key": "healthcare",
+          "value": "dentist"
+        }
+      ]
+    },
+    {
+      "id": "doctor",
+      "label": "Doctors",
+      "group": "health",
+      "icon": "medical_services",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "doctor"
+        },
+        {
+          "key": "healthcare",
+          "value": "doctor"
+        }
+      ]
+    },
+    {
+      "id": "pharmacy",
+      "label": "Pharmacies",
+      "group": "pharmacy",
+      "icon": "local_pharmacy",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "pharmacy"
+        },
+        {
+          "key": "healthcare",
+          "value": "pharmacy"
+        }
+      ]
+    },
+    {
+      "id": "charging_station",
+      "label": "EV charging",
+      "group": "charging",
+      "icon": "ev_station",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "charging_station"
+        },
+        {
+          "key": "man_made",
+          "value": "charge_point"
+        }
+      ]
+    },
+    {
+      "id": "police",
+      "label": "Police",
+      "group": "emergency",
+      "icon": "local_police",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "police"
+        }
+      ]
+    },
+    {
+      "id": "fire_station",
+      "label": "Fire stations",
+      "group": "emergency",
+      "icon": "local_fire_department",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "fire_station"
+        }
+      ]
+    },
+    {
+      "id": "post_office",
+      "label": "Post offices",
+      "group": "services",
+      "icon": "local_post_office",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "post_office"
+        }
+      ]
+    },
+    {
+      "id": "car_repair",
+      "label": "Car repair",
+      "group": "services",
+      "icon": "car_repair",
+      "tags": [
+        {
+          "key": "shop",
+          "value": "car_repair"
+        },
+        {
+          "key": "shop",
+          "value": "tyres"
+        }
+      ]
+    },
+    {
+      "id": "laundry",
+      "label": "Laundry",
+      "group": "services",
+      "icon": "local_laundry_service",
+      "tags": [
+        {
+          "key": "shop",
+          "value": "laundry"
+        },
+        {
+          "key": "shop",
+          "value": "dry_cleaning"
+        }
+      ]
+    },
+    {
+      "id": "park",
+      "label": "Parks",
+      "group": "nature",
+      "icon": "park",
+      "tags": [
+        {
+          "key": "leisure",
+          "value": "park"
+        },
+        {
+          "key": "leisure",
+          "value": "garden"
+        }
+      ]
+    },
+    {
+      "id": "playground",
+      "label": "Playgrounds",
+      "group": "nature",
+      "icon": "child_care",
+      "tags": [
+        {
+          "key": "leisure",
+          "value": "playground"
+        }
+      ]
+    },
+    {
+      "id": "place_of_worship",
+      "label": "Places of worship",
+      "group": "worship",
+      "icon": "church",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "place_of_worship"
+        }
+      ]
+    },
+    {
+      "id": "toilets",
+      "label": "Toilets",
+      "group": "toilets",
+      "icon": "wc",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "toilets"
+        }
+      ]
+    },
+    {
+      "id": "drinking_water",
+      "label": "Drinking water",
+      "group": "water",
+      "icon": "water_drop",
+      "tags": [
+        {
+          "key": "amenity",
+          "value": "drinking_water"
+        }
+      ]
+    }
+  ]
+}
