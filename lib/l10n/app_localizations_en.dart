@@ -120,4 +120,20 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsNavigationSection => 'Navigation';
+
+  @override
+  String get settingsRoutingSection => 'Routing options';
+
+  @override
+  String get settingsAvoidTolls => 'Avoid tolls';
+
+  @override
+  String get settingsAvoidHighways => 'Avoid highways';
+
+  @override
+  String get settingsAvoidFerries => 'Avoid ferries';
+
+  @override
+  String get settingsAvoidNote =>
+      'Avoid options switch drive routes to Valhalla (free, keyless). Bike and walk routes keep their OSRM defaults.';
 }

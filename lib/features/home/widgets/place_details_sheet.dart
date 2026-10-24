@@ -11,6 +11,7 @@ import 'package:navora/features/home/places/place_details.dart';
 import 'package:navora/features/home/places/place_poi.dart';
 import 'package:navora/features/home/places/place_selection.dart';
 import 'package:navora/features/home/places/poi_icons.dart';
+import 'package:navora/features/home/places/wiki_repository.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 
 /// Draggable host for [PlaceDetailsSheet] (one scrollable inside the sheet —
@@ -68,6 +69,14 @@ class PlaceDetailsSheet extends ConsumerWidget {
         ? null
         : parseOpeningHours(facts.openingHours, now: nowFn());
 
+    // W2-4 Wikipedia teaser: fetched on demand for tagged places only. The
+    // keyless repository caches and returns null on failure, so an untagged
+    // or offline place simply renders nothing (never fabricated content).
+    final wikiTags = _wikiTagsFor(poi, facts, details);
+    final wikiSummary = wikiTags == null
+        ? null
+        : ref.watch(_wikiSummaryProvider(wikiTags)).value;
+
     final detailRows = <Widget>[
       if (facts.openingHours != null && status != null)
         _OpeningHoursSection(
@@ -114,7 +123,9 @@ class PlaceDetailsSheet extends ConsumerWidget {
           label: 'Wheelchair access',
           value: facts.wheelchair!,
         ),
-      if (facts.wikipedia != null)
+      // Raw tag fallback only while no richer teaser is available: loading,
+      // offline or untagged places keep the honest OSM row (or nothing).
+      if (facts.wikipedia != null && wikiSummary == null)
         _InfoRow(
           icon: Icons.menu_book_outlined,
           label: 'Wikipedia',
@@ -223,7 +234,14 @@ class PlaceDetailsSheet extends ConsumerWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                       SizedBox(width: 12),
-                      Text('Loading OSM details…'),
+                      // Flexible so 2x text scale cannot overflow the row.
+                      Expanded(
+                        child: Text(
+                          'Loading OSM details…',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -252,6 +270,7 @@ class PlaceDetailsSheet extends ConsumerWidget {
                   );
                 },
               ),
+            if (wikiSummary != null) _WikipediaTeaser(summary: wikiSummary),
             const SizedBox(height: 8),
             const Divider(height: 1),
             const SizedBox(height: 12),
@@ -366,6 +385,148 @@ class PlaceDetailsSheet extends ConsumerWidget {
   void _snack(BuildContext context, String message) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+/// Wiki tags that drive the teaser request.
+///
+/// A record (structural equality) is the Riverpod family key, so a rebuild
+/// reuses the same fetch instead of triggering a second Wikipedia request.
+typedef _WikiTags = ({String wikipedia, String wikidata});
+
+/// Resolves the teaser request tags from OSM tags + Nominatim enrichment;
+/// null when the place carries neither a wikipedia nor a wikidata tag.
+_WikiTags? _wikiTagsFor(PlacePoi poi, _PlaceFacts facts, PlaceDetails? details) {
+  final wikipedia = facts.wikipedia?.trim() ?? '';
+  final wikidata =
+      (details?.wikidata ?? poi.tags?['wikidata'] ?? poi.wikidata)?.trim() ?? '';
+  if (wikipedia.isEmpty && wikidata.isEmpty) return null;
+  return (wikipedia: wikipedia, wikidata: wikidata);
+}
+
+/// On-demand Wikipedia teaser fetch (repository caches per target).
+final _wikiSummaryProvider =
+    FutureProvider.family<WikiSummary?, _WikiTags>((ref, tags) async {
+  final map = <String, String>{
+    if (tags.wikipedia.isNotEmpty) 'wikipedia': tags.wikipedia,
+    if (tags.wikidata.isNotEmpty) 'wikidata': tags.wikidata,
+  };
+  if (map.isEmpty) return null;
+  return ref.watch(wikiRepositoryProvider).fetchWikiSummary(map);
+});
+
+/// CC BY-SA Wikipedia teaser: title, extract, optional thumbnail, attribution
+/// and a 48 dp link-out to the canonical article. Rendered only when the
+/// repository actually returned a summary; the visual cue is additive.
+class _WikipediaTeaser extends StatelessWidget {
+  const _WikipediaTeaser({required this.summary});
+
+  final WikiSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      label: 'Wikipedia article: ${summary.title}',
+      container: true,
+      explicitChildNodes: true,
+      child: Card(
+        key: const ValueKey<String>('wiki-teaser'),
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (summary.thumbnailUrl != null) ...[
+                    ClipRRect(
+                      key: const ValueKey<String>('wiki-teaser-thumb'),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.network(
+                        summary.thumbnailUrl!,
+                        width: 64,
+                        height: 64,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox(
+                          width: 64,
+                          height: 64,
+                        ),
+                        semanticLabel: 'Wikipedia article image',
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          summary.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 2),
+                        // Attribution is part of the CC BY-SA contract.
+                        Text(
+                          summary.attribution,
+                          style: theme.textTheme.labelSmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                summary.extract,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  key: const ValueKey<String>('wiki-teaser-link'),
+                  constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+                  child: Semantics(
+                    label: 'Open Wikipedia article',
+                    button: true,
+                    container: true,
+                    excludeSemantics: true,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _open(Uri.tryParse(summary.url)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        // Wrap (not Row): at 2x text scale the label + icon
+                        // would overflow a fixed horizontal row.
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 4,
+                          children: [
+                            Text(
+                              'Read on Wikipedia',
+                              style: theme.textTheme.labelLarge,
+                            ),
+                            const Icon(Icons.open_in_new, size: 16),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

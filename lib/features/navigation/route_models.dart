@@ -50,11 +50,23 @@ class TripRoute {
   final double durationS;
   final List<RouteStep> steps;
 
+  /// Truthful route attributes from the routing engine (W2-3).
+  ///
+  /// OSRM routes leave these null (the engine does not report them), so no
+  /// badge is shown; Valhalla reports explicit booleans. Never infer a value
+  /// the source did not send (audit §6.10: no fabricated data).
+  final bool? hasToll;
+  final bool? hasHighway;
+  final bool? hasFerry;
+
   const TripRoute({
     required this.points,
     required this.distanceM,
     required this.durationS,
     required this.steps,
+    this.hasToll,
+    this.hasHighway,
+    this.hasFerry,
   });
 }
 
@@ -294,12 +306,34 @@ String rerouteNoticeFor(TripRoute route) {
 
 /// Toll summary for a route option card, e.g. `Toll · ₹42`.
 ///
-/// Pure: always null for OSRM routes — OSRM exposes no toll data, so
-/// callers hide the toll chip on null. The route argument is intentionally
-/// unused (`_`): Valhalla-sourced routes may return non-null later by
-/// reading per-leg toll fields off it; kept as a function (not a constant)
-/// so that switch needs no call-site changes.
+/// Pure: ALWAYS null — no free source supplies a toll PRICE (Valhalla's
+/// summary only says whether a toll road is used). The route argument is
+/// intentionally unused (`_`); callers hide toll chips on null, and the
+/// truthful [routeAttributes] badge says `Toll road` without inventing a
+/// cost (audit §6.10, charter §3.2).
 String? tollTextFor(TripRoute _) => null;
+
+/// Truthful route attribute badge (text + icon; never colour-only).
+enum RouteAttribute { toll, highway, ferry }
+
+/// Badges the routing engine explicitly reported for [route].
+///
+/// Only an explicit true renders a badge; null (unknown) and false both mean
+/// no badge, so no fabricated attribute can appear.
+List<RouteAttribute> routeAttributes(TripRoute route) {
+  final out = <RouteAttribute>[];
+  if (route.hasToll == true) out.add(RouteAttribute.toll);
+  if (route.hasHighway == true) out.add(RouteAttribute.highway);
+  if (route.hasFerry == true) out.add(RouteAttribute.ferry);
+  return out;
+}
+
+/// Human label for a route attribute badge (screen-reader friendly).
+String routeAttributeLabel(RouteAttribute attribute) => switch (attribute) {
+      RouteAttribute.toll => 'Toll road',
+      RouteAttribute.highway => 'Highway',
+      RouteAttribute.ferry => 'Ferry',
+    };
 
 /// Parses turn lanes from an OSRM step's `intersections` list.
 ///

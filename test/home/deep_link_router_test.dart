@@ -210,13 +210,18 @@ void main() {
       container.read(routeDestinationProvider)!.longitude,
       closeTo(73.84, 1e-9),
     );
-    expect(container.read(waypointsProvider), hasLength(maxWaypoints));
+    // A route link carries at most maxRouteLinkWaypoints stops; the in-app
+    // maxWaypoints cap (5) is larger than the link format (3).
+    expect(
+      container.read(waypointsProvider),
+      hasLength(maxRouteLinkWaypoints),
+    );
     expect(container.read(routeModeProvider), RouteMode.bike);
     // Preview only: a link never starts guidance.
     expect(container.read(navigatingProvider), isFalse);
     expect(repo.calls, 1);
     expect(repo.lastMode, RouteMode.bike);
-    expect(repo.lastWaypoints, hasLength(maxWaypoints));
+    expect(repo.lastWaypoints, hasLength(maxRouteLinkWaypoints));
   });
 
   testWidgets('the same link twice within the dedupe window routes once', (

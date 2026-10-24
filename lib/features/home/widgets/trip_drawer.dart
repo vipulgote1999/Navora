@@ -179,6 +179,35 @@ class TripDrawer extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           Semantics(
+            label: ref.watch(rulerModeProvider)
+                ? 'Stop measuring distance'
+                : 'Measure distance',
+            button: true,
+            container: true,
+            excludeSemantics: true,
+            onTap: () {
+              toggleRulerMode(ref.read);
+              Navigator.of(context).pop();
+            },
+            child: OutlinedButton(
+              key: const Key('drawer-ruler'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+              ),
+              onPressed: () {
+                toggleRulerMode(ref.read);
+                // Close the drawer so the map is tappable for point A/B.
+                Navigator.of(context).pop();
+              },
+              child: Text(
+                ref.watch(rulerModeProvider)
+                    ? 'Stop measuring'
+                    : 'Measure distance',
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Semantics(
             label: 'Settings',
             button: true,
             child: OutlinedButton(

@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/nav_banner.dart';
 import 'package:navora/features/home/widgets/trip_vibe_sheet.dart';
+import 'package:navora/features/navigation/avoid_options.dart';
 import 'package:navora/features/navigation/route_models.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 import 'package:navora/features/navigation/routing_repository.dart';
@@ -847,4 +849,143 @@ void main() {
       });
     });
   });
+
+  group('W2-3 avoid options, stop editing, badges and share', () {
+    const origin = LatLng(18.6545, 73.9412);
+    const destination = LatLng(18.6645, 73.9512);
+    const stopA = LatLng(18.65, 73.94);
+    const stopB = LatLng(18.66, 73.945);
+
+    testWidgets('avoid toggles are honoured via Valhalla and labelled honestly',
+        (t) async {
+      final repo = _AvoidRecordingRepository();
+      await pumpSheet(t, overrides: [
+        routingRepositoryProvider.overrideWithValue(repo),
+        routeOriginProvider.overrideWith((ref) => origin),
+        routeDestinationProvider.overrideWith((ref) => destination),
+      ]);
+      await t.scrollUntilVisible(find.text('Avoid tolls'), 80);
+      await t.tap(find.text('Avoid tolls'));
+      await t.pump();
+      expect(repo.avoidCalls, isNotEmpty);
+      expect(repo.avoidCalls.last.toll, isTrue);
+      expect(
+        find.text('Honouring avoid options via Valhalla (drive only)'),
+        findsOneWidget,
+      );
+      expect(find.text('Filtered locally — coming soon'), findsNothing);
+
+      // Bike cannot express avoid classes: the toggle is disabled with a
+      // reason and no invalid parameter reaches a server.
+      await t.ensureVisible(find.text('Bike'));
+      await t.pump();
+      await t.tap(find.text('Bike'));
+      await t.pump();
+      expect(find.textContaining('Not available for this mode'), findsOneWidget);
+      final before = repo.avoidCalls.length;
+      await t.tap(find.text('Avoid ferries'));
+      await t.pump();
+      expect(repo.avoidCalls.length, before,
+          reason: 'a disabled toggle must not refetch');
+    });
+
+    testWidgets('stops can be reordered, replaced and removed', (t) async {
+      final repo = FakeRoutingRepository(sampleRoute());
+      await pumpSheet(t, overrides: [
+        routingRepositoryProvider.overrideWithValue(repo),
+        routeOriginProvider.overrideWith((ref) => origin),
+        routeDestinationProvider.overrideWith((ref) => destination),
+        waypointsProvider.overrideWith((ref) => const [stopA, stopB]),
+        searchFocusProvider.overrideWith(
+          (ref) => const PlaceSearchResult(
+            title: 'Alandi',
+            subtitle: 'Alandi, Pune',
+            lat: 18.6777,
+            lng: 73.8989,
+          ),
+        ),
+      ]);
+      final container =
+          ProviderScope.containerOf(t.element(find.byType(TripVibeSheet)));
+
+      await t.scrollUntilVisible(
+        find.bySemanticsLabel('Move stop 1 down'),
+        80,
+      );
+      await t.tap(find.bySemanticsLabel('Move stop 1 down'));
+      await t.pump();
+      expect(container.read(waypointsProvider), [stopB, stopA]);
+
+      await t.tap(
+        find.bySemanticsLabel('Replace stop 1 with search result'),
+      );
+      await t.pump();
+      expect(
+        container.read(waypointsProvider).first,
+        const LatLng(18.6777, 73.8989),
+      );
+
+      await t.tap(find.bySemanticsLabel('Remove stop 1'));
+      await t.pump();
+      expect(container.read(waypointsProvider), hasLength(1));
+    });
+
+    testWidgets('truthful attribute badges render, toll price never does',
+        (t) async {
+      final tagged = TripRoute(
+        points: const [origin, destination],
+        distanceM: 2300.5,
+        durationS: 320,
+        steps: const [],
+        hasToll: true,
+        hasHighway: true,
+        hasFerry: false,
+      );
+      await pumpSheet(t, overrides: [
+        routesProvider.overrideWith((ref) => Future.value([tagged])),
+        routeOriginProvider.overrideWith((ref) => origin),
+        routeDestinationProvider.overrideWith((ref) => destination),
+      ]);
+      await t.scrollUntilVisible(find.text('Toll road'), 120);
+      expect(find.text('Toll road'), findsOneWidget);
+      expect(find.text('Highway'), findsOneWidget);
+      expect(find.text('Ferry'), findsNothing);
+      expect(find.textContaining('₹'), findsNothing);
+    });
+
+    testWidgets('share route action exists, is enabled and never throws',
+        (t) async {
+      final repo = FakeRoutingRepository(sampleRoute());
+      await pumpSheet(t, overrides: [
+        routingRepositoryProvider.overrideWithValue(repo),
+        routeOriginProvider.overrideWith((ref) => origin),
+        routeDestinationProvider.overrideWith((ref) => destination),
+      ]);
+      await t.scrollUntilVisible(find.bySemanticsLabel('Share route'), 80);
+      await t.tap(find.bySemanticsLabel('Share route'));
+      await t.pump();
+      expect(t.takeException(), isNull);
+    });
+  });
+}
+
+/// Records the options the provider actually forwards to the repository.
+class _AvoidRecordingRepository extends FakeRoutingRepository {
+  _AvoidRecordingRepository() : super(sampleRoute());
+
+  final List<AvoidOptions> avoidCalls = [];
+
+  @override
+  Future<List<TripRoute>> fetchRoutesWithOptions({
+    required LatLng origin,
+    required LatLng destination,
+    required RouteMode mode,
+    List<LatLng> waypoints = const [],
+    AvoidOptions avoidOptions = const AvoidOptions(),
+    http.Client? client,
+  }) async {
+    calls++;
+    avoidCalls.add(avoidOptions);
+    return [route];
+  }
 }

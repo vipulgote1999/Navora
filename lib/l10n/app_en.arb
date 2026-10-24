@@ -48,5 +48,10 @@
   "settingsVoiceEnabled": "Voice guidance",
   "settingsCleared": "Cleared",
   "settingsHelpAttribution": "Map data © OpenStreetMap contributors · Tiles by OpenFreeMap · Rendered with MapLibre",
-  "settingsNavigationSection": "Navigation"
+  "settingsNavigationSection": "Navigation",
+  "settingsRoutingSection": "Routing options",
+  "settingsAvoidTolls": "Avoid tolls",
+  "settingsAvoidHighways": "Avoid highways",
+  "settingsAvoidFerries": "Avoid ferries",
+  "settingsAvoidNote": "Avoid options switch drive routes to Valhalla (free, keyless). Bike and walk routes keep their OSRM defaults."
 }

@@ -11,6 +11,7 @@ import 'package:navora/features/home/places/nominatim_lookup.dart';
 import 'package:navora/features/home/places/place_details.dart';
 import 'package:navora/features/home/places/place_poi.dart';
 import 'package:navora/features/home/places/place_selection.dart';
+import 'package:navora/features/home/places/wiki_repository.dart';
 import 'package:navora/features/home/widgets/place_details_sheet.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 
@@ -24,6 +25,22 @@ const _poi = PlacePoi(
   color: '#E53935',
   osmType: 'N',
   osmId: 123456,
+);
+
+/// POI carrying the OSM tags a real Photon pin would have.
+const _taggedPoi = PlacePoi(
+  name: 'Sharma Hotel',
+  lat: 18.65,
+  lng: 73.94,
+  kind: 'Restaurant',
+  categoryId: 'restaurant',
+  icon: 'restaurant',
+  color: '#E53935',
+  osmType: 'N',
+  osmId: 123456,
+  tags: {'wikipedia': 'en:Sharma Hotel', 'wikidata': 'Q1234'},
+  wikipedia: 'en:Sharma Hotel',
+  wikidata: 'Q1234',
 );
 
 /// Lookup JSON exactly as Nominatim /lookup?format=jsonv2 returns it.
@@ -284,8 +301,115 @@ void main() {
       expect(find.textContaining('Details unavailable'), findsNothing);
       expect(lookup.fetchCalls, 0);
     });
+
+    testWidgets('Wikipedia teaser renders for a tagged place with attribution '
+        'and a 48dp link-out', (t) async {
+      final fake = _FakeWiki(
+        summary: const WikiSummary(
+          title: 'Sharma Hotel',
+          extract: 'Sharma Hotel is a landmark restaurant on MG Road, Pune.',
+          language: 'en',
+          url: 'https://en.wikipedia.org/wiki/Sharma_Hotel',
+        ),
+      );
+      final lookup = _FakeLookup(
+        onFetch: (_) async => parsePlaceDetailsLookup(jsonDecode(_lookupBody())),
+      );
+      await pumpSheet(
+        t,
+        poi: _taggedPoi,
+        lookup: lookup,
+        overrides: [wikiRepositoryProvider.overrideWithValue(fake)],
+      );
+
+      // One on-demand request carrying the POI's wiki tags.
+      expect(fake.calls, 1);
+      expect(fake.lastTags?['wikipedia'], 'en:Sharma Hotel');
+      expect(fake.lastTags?['wikidata'], 'Q1234');
+      // Teaser content + CC BY-SA attribution.
+      expect(
+        find.text('Sharma Hotel is a landmark restaurant on MG Road, Pune.'),
+        findsOneWidget,
+      );
+      expect(find.text('Wikipedia'), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('wiki-teaser')), findsOneWidget);
+      // The raw tag row is superseded by the richer teaser.
+      expect(find.text('en:Sharma Hotel'), findsNothing);
+      // 48 dp link-out.
+      final link = find.bySemanticsLabel('Open Wikipedia article');
+      expect(link, findsOneWidget);
+      final box = t.getSize(
+        find.byKey(const ValueKey<String>('wiki-teaser-link')),
+      );
+      expect(box.height, greaterThanOrEqualTo(48));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('Wikipedia teaser is absent (and no request) for untagged places',
+        (t) async {
+      final fake = _FakeWiki(summary: null);
+      final lookup = _FakeLookup(
+        onFetch: (_) async => parsePlaceDetailsLookup(jsonDecode(_lookupBody())),
+      );
+      await pumpSheet(
+        t,
+        poi: _poi,
+        lookup: lookup,
+        overrides: [wikiRepositoryProvider.overrideWithValue(fake)],
+      );
+      expect(fake.calls, 0);
+      expect(find.byKey(const ValueKey<String>('wiki-teaser')), findsNothing);
+      expect(find.text('Wikipedia'), findsNothing);
+    });
+
+    testWidgets('wiki failure hides the teaser but keeps the honest raw tag row',
+        (t) async {
+      final fake = _FakeWiki(summary: null);
+      final lookup = _FakeLookup(
+        onFetch: (_) async => parsePlaceDetailsLookup(jsonDecode(_lookupBody())),
+      );
+      await pumpSheet(
+        t,
+        poi: _taggedPoi,
+        lookup: lookup,
+        overrides: [wikiRepositoryProvider.overrideWithValue(fake)],
+      );
+      expect(fake.calls, 1);
+      expect(find.byKey(const ValueKey<String>('wiki-teaser')), findsNothing);
+      // Degrades to the pre-existing honest tag row, never invents content.
+      expect(find.text('en:Sharma Hotel'), findsOneWidget);
+      expect(find.text('Wikipedia'), findsOneWidget);
+    });
+
+    testWidgets('Wikipedia teaser shows the article thumbnail when present',
+        (t) async {
+      final fake = _FakeWiki(
+        summary: const WikiSummary(
+          title: 'Sharma Hotel',
+          extract: 'A landmark restaurant.',
+          language: 'en',
+          url: 'https://en.wikipedia.org/wiki/Sharma_Hotel',
+          thumbnailUrl: 'https://upload.wikimedia.org/sharma.jpg',
+        ),
+      );
+      final lookup = _FakeLookup(
+        onFetch: (_) async => parsePlaceDetailsLookup(jsonDecode(_lookupBody())),
+      );
+      await pumpSheet(
+        t,
+        poi: _taggedPoi,
+        lookup: lookup,
+        overrides: [wikiRepositoryProvider.overrideWithValue(fake)],
+      );
+      expect(
+        find.byKey(const ValueKey<String>('wiki-teaser-thumb')),
+        findsOneWidget,
+      );
+      expect(t.takeException(), isNull);
+    });
   });
 }
+
 
 class _FakeLookup implements PlaceLookup {
   _FakeLookup({this.onFetch});
@@ -316,4 +440,23 @@ class _MemoryBookmarkStorage implements BookmarkStorage {
 
   @override
   Future<void> write(String encoded) async => _data = encoded;
+}
+
+/// Fake wiki repository: no network, records the tags the sheet resolves.
+class _FakeWiki implements WikiRepository {
+  _FakeWiki({this.summary});
+
+  final WikiSummary? summary;
+  int calls = 0;
+  Map<String, String>? lastTags;
+
+  @override
+  Duration get timeout => wikiTimeout;
+
+  @override
+  Future<WikiSummary?> fetchWikiSummary(Map<String, String> tags) async {
+    calls++;
+    lastTags = Map<String, String>.of(tags);
+    return summary;
+  }
 }

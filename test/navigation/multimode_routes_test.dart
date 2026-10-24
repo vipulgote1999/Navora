@@ -198,13 +198,15 @@ void main() {
       expect(container.read(waypointsProvider), isEmpty);
     });
 
-    testWidgets('addWaypoint appends up to 3, then holds', (t) async {
+    testWidgets('addWaypoint appends up to the cap (5), then holds',
+        (t) async {
       final ref = await pumpRef(t);
-      for (var i = 0; i < 5; i++) {
+      for (var i = 0; i < 8; i++) {
         addWaypoint(ref, LatLng(18.0 + i, 73.0 + i));
       }
       await t.pump();
-      expect(ref.read(waypointsProvider), hasLength(3));
+      expect(ref.read(waypointsProvider), hasLength(maxWaypoints));
+      expect(maxWaypoints, 5);
     });
 
     testWidgets('removeWaypoint clamps the index, never throws', (t) async {
@@ -281,13 +283,23 @@ void main() {
       expect(ref.read(routeModeProvider), RouteMode.bike);
     });
 
-    testWidgets('avoid-tolls toggle shows the honest stub note', (t) async {
+    testWidgets('avoid-tolls toggle shows the truthful Valhalla note',
+        (t) async {
       await pumpSheetWithRoute(t);
-      expect(find.text('Filtered locally — coming soon'), findsNothing);
+      expect(
+        find.text('Honouring avoid options via Valhalla (drive only)'),
+        findsNothing,
+      );
       await t.scrollUntilVisible(find.text('Avoid tolls'), 200);
       await t.tap(find.text('Avoid tolls'));
       await t.pump();
-      expect(find.text('Filtered locally — coming soon'), findsOneWidget);
+      expect(
+        find.text('Honouring avoid options via Valhalla (drive only)'),
+        findsOneWidget,
+      );
+      // The old "filtered locally / coming soon" stub is gone: the option
+      // is honoured now.
+      expect(find.text('Filtered locally — coming soon'), findsNothing);
     });
 
     testWidgets('mode tabs fit a 360dp phone screen', (t) async {
@@ -328,16 +340,17 @@ void main() {
       final hit = t.getSize(removeButton);
       expect(hit.width, greaterThanOrEqualTo(48));
       expect(hit.height, greaterThanOrEqualTo(48));
-      // Fourth tap holds at 3.
-      await t.tap(find.bySemanticsLabel('Add stops'));
-      await t.pump();
-      await t.tap(find.bySemanticsLabel('Add stops'));
-      await t.pump();
-      await t.tap(find.bySemanticsLabel('Add stops'));
-      await t.pump();
-      expect(ref.read(waypointsProvider), hasLength(3));
-      // Remove via the chip's delete icon (center-tap does nothing on a
-      // Chip — only the delete target fires onDeleted).
+      // Extra taps hold at the W2-3 cap of 5.
+      for (var i = 0; i < 4; i++) {
+        await t.ensureVisible(find.bySemanticsLabel('Add stops'));
+        await t.pump();
+        await t.tap(find.bySemanticsLabel('Add stops'));
+        await t.pump();
+      }
+      expect(ref.read(waypointsProvider), hasLength(maxWaypoints));
+      expect(maxWaypoints, 5);
+      // Remove via the explicit 48dp remove target (never the 18px chip
+      // delete icon).
       final removeChip = find.bySemanticsLabel('Remove stop 1');
       await t.scrollUntilVisible(removeChip, 200);
       await t.tap(find.descendant(
@@ -345,7 +358,7 @@ void main() {
         matching: find.byIcon(Icons.close),
       ));
       await t.pump();
-      expect(ref.read(waypointsProvider), hasLength(2));
+      expect(ref.read(waypointsProvider), hasLength(maxWaypoints - 1));
     });
   });
 }

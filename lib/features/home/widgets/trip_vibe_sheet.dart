@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:navora/core/links/link_parser.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/map_fabs.dart';
@@ -524,10 +526,42 @@ String _optionLabel(TripRoute route) {
 /// fixes drive follow-me (via [mapFollowModeProvider]), auto-reroute on
 /// >50m deviation (max once per 10s), and arrival confirmation within 25m
 /// of the destination pin or route end (stops only on user confirmation).
+/// Icon for a truthful route-attribute badge (text is always rendered too).
+IconData _attributeIcon(RouteAttribute attribute) => switch (attribute) {
+      RouteAttribute.toll => Icons.toll_outlined,
+      RouteAttribute.highway => Icons.moving_outlined,
+      RouteAttribute.ferry => Icons.directions_boat_outlined,
+    };
+
 class _RouteSection extends ConsumerWidget {
   const _RouteSection();
 
   static const _rerouteThrottle = Duration(seconds: 10);
+
+  /// Shares the CURRENT route request as the canonical Navora route link
+  /// (same link format the deep-link parser accepts, W1-5). Falls back to
+  /// copying the link when no share target exists - never throws.
+  static Future<void> _shareRoute(BuildContext context, WidgetRef ref) async {
+    final link = currentRouteLink(ref.read);
+    if (link == null) return;
+    final shareLink = buildRouteShareLink(link);
+    final nativeUri = buildRouteNativeUri(link).toString();
+    try {
+      await Share.share('Route in Navora\n$shareLink\n$nativeUri');
+      return;
+    } catch (_) {
+      // No share target (tests/desktop): copy the web link instead.
+    }
+    try {
+      await Clipboard.setData(ClipboardData(text: shareLink));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Route link copied')),
+      );
+    } catch (_) {
+      // Clipboard unavailable too: stay on the map, never crash.
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -653,6 +687,8 @@ class _RouteSection extends ConsumerWidget {
     // OSRM exposes no toll data; Valhalla-sourced routes may fill it later.
     final previewVia = route == null ? '' : routeViaName(route);
     final previewToll = route == null ? null : tollTextFor(route);
+    final previewAttributes =
+        route == null ? const <RouteAttribute>[] : routeAttributes(route);
     final previewTripId = ref.watch(selectedTripIdProvider);
     final previewSaved = previewTripId != null &&
         ref.watch(savedTripIdsProvider).contains(previewTripId);
@@ -896,6 +932,23 @@ class _RouteSection extends ConsumerWidget {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             if (previewToll != null) Chip(label: Text(previewToll)),
+            // Truthful engine-reported attributes only (W2-3): text + icon,
+            // never colour-only, and a null/unknown flag renders nothing.
+            if (previewAttributes.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final attribute in previewAttributes)
+                      Chip(
+                        avatar: Icon(_attributeIcon(attribute), size: 16),
+                        label: Text(routeAttributeLabel(attribute)),
+                      ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 8),
             Row(
               children: [
@@ -914,8 +967,8 @@ class _RouteSection extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
-                // Add stops (Task 5): enabled — taps drop the current
-                // search focus as an intermediate stop (max 3, inserted
+                // Add stops (W2-3): taps drop the current search focus as
+                // an intermediate stop (cap maxWaypoints = 5, inserted
                 // between origin/destination). Disabled with a tooltip
                 // reason when there is nothing to add.
                 Builder(
@@ -927,7 +980,7 @@ class _RouteSection extends ConsumerWidget {
                     final canAdd =
                         stop != null && stops.length < maxWaypoints;
                     final reason = stops.length >= maxWaypoints
-                        ? 'Max 3 stops'
+                        ? 'Max $maxWaypoints stops'
                         : (stop == null
                             ? 'Search a place to add it as a stop'
                             : 'Add search result as a stop');
@@ -967,23 +1020,7 @@ class _RouteSection extends ConsumerWidget {
                     tooltip: 'Share route',
                     onPressed: destination == null
                         ? null
-                        : () async {
-                            try {
-                              final label = _destinationLabel(
-                                destination,
-                                searchPlace,
-                              );
-                              await Share.share(
-                                '$label\n'
-                                'https://www.openstreetmap.org/'
-                                '?mlat=${destination.latitude}'
-                                '&mlon=${destination.longitude}'
-                                '#map=15/${destination.latitude}/${destination.longitude}',
-                              );
-                            } catch (_) {
-                              // No share target: stay on the map.
-                            }
-                          },
+                        : () => _shareRoute(context, ref),
                   ),
                 ),
                 Semantics(
@@ -1169,17 +1206,46 @@ class _ModeTabs extends ConsumerWidget {
   }
 }
 
-/// Honest route prefs (Task 5): toggles only. The OSRM car profile cannot
-/// enforce avoid-tolls/highways, so an active pref shows a
-/// `Filtered locally — coming soon` note — never a silent claim of
-/// filtered routing. 48dp chips with toggle semantics.
+/// Route avoid prefs, honoured for real (W2-3).
+///
+/// Active avoid options switch the route request to the free keyless
+/// Valhalla endpoint with explicit costing_options (probed HTTP 200); with
+/// none active the OSRM path is unchanged. Bike/foot toggles are disabled
+/// with an honest reason because the free OSRM bike/foot profiles cannot
+/// express avoid classes (probed HTTP 400) - no invalid parameter ever
+/// reaches a server. 48dp chips with toggle semantics.
 class _RoutePrefs extends ConsumerWidget {
   const _RoutePrefs();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(routeModeProvider);
+    final supported = avoidOptionsSupportedForMode(mode);
     final avoidTolls = ref.watch(avoidTollsProvider);
     final avoidHighways = ref.watch(avoidHighwaysProvider);
+    final avoidFerries = ref.watch(avoidFerriesProvider);
+    final active = avoidTolls || avoidHighways || avoidFerries;
+    final reason = supported
+        ? null
+        : 'Not available for this mode — avoid options use Valhalla and are drive only';
+    Widget chip({
+      required String label,
+      required bool selected,
+      required VoidCallback onSelected,
+    }) {
+      final toggle = Semantics(
+        label: label,
+        toggled: selected,
+        enabled: supported,
+        child: FilterChip(
+          label: Text(label),
+          selected: selected,
+          onSelected: supported ? (_) => onSelected() : null,
+        ),
+      );
+      return reason == null ? toggle : Tooltip(message: reason, child: toggle);
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1187,45 +1253,60 @@ class _RoutePrefs extends ConsumerWidget {
         Wrap(
           spacing: 8,
           children: [
-            Semantics(
+            chip(
               label: 'Avoid tolls',
-              toggled: avoidTolls,
-              child: FilterChip(
-                label: const Text('Avoid tolls'),
-                selected: avoidTolls,
-                onSelected: (v) =>
-                    ref.read(avoidTollsProvider.notifier).state = v,
-              ),
+              selected: avoidTolls,
+              onSelected: () {
+                ref.read(avoidTollsProvider.notifier).state = !avoidTolls;
+              },
             ),
-            Semantics(
+            chip(
               label: 'Avoid highways',
-              toggled: avoidHighways,
-              child: FilterChip(
-                label: const Text('Avoid highways'),
-                selected: avoidHighways,
-                onSelected: (v) =>
-                    ref.read(avoidHighwaysProvider.notifier).state = v,
-              ),
+              selected: avoidHighways,
+              onSelected: () {
+                ref.read(avoidHighwaysProvider.notifier).state =
+                    !avoidHighways;
+              },
+            ),
+            chip(
+              label: 'Avoid ferries',
+              selected: avoidFerries,
+              onSelected: () {
+                ref.read(avoidFerriesProvider.notifier).state =
+                    !avoidFerries;
+              },
             ),
           ],
         ),
-        if (avoidTolls || avoidHighways)
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
-            child: Text('Filtered locally — coming soon'),
+        if (reason != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              reason,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          )
+        else if (active)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'Honouring avoid options via Valhalla (drive only)',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ),
       ],
     );
   }
 }
 
-/// Intermediate-stop chips (Task 5, max [maxWaypoints]).
+/// Intermediate-stop editor (W2-3: replace / remove / reorder, cap 5).
 ///
-/// Zero-height while no stops. Each stop is a label chip plus an explicit
-/// 48dp [IconButton] remove target ([removeWaypoint] clamps the index like
-/// the selected-route readers); adding happens at the `Add stops` control
-/// in the preview action row. A bare `Chip.deleteIcon` (18px) is NOT used
-/// — its tap target is under the 48dp minimum.
+/// Zero-height while no stops. Each stop row is a label plus explicit 48dp
+/// actions with Semantics labels: move up/down (reorder), replace with the
+/// current search result, remove. Every edit goes through the provider
+/// helpers, which refetch exactly once and clamp the selected alternate
+/// (audit §6.1/§6.8). A bare `Chip.deleteIcon` (18px) is NOT used - its tap
+/// target is under the 48dp minimum.
 class _WaypointStops extends ConsumerWidget {
   const _WaypointStops();
 
@@ -1233,35 +1314,58 @@ class _WaypointStops extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final stops = ref.watch(waypointsProvider);
     if (stops.isEmpty) return const SizedBox.shrink();
+    final focus = ref.watch(searchFocusProvider);
+    final replacement = focus == null ? null : LatLng(focus.lat, focus.lng);
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Semantics(
         label: 'Route stops',
         container: true,
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (var i = 0; i < stops.length; i++)
-              Semantics(
-                label: 'Remove stop ${i + 1}',
-                button: true,
-                // Own boundary: without container the label merges up into
-                // the ancestor `Route stops` node (the Chip introduces a
-                // child boundary), leaving no `Remove stop N` node behind.
-                container: true,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Semantics(
+                  label: 'Stop ${i + 1} actions',
+                  container: true,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Chip(label: Text('Stop ${i + 1}')),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        constraints: const BoxConstraints(
-                          minWidth: 48,
-                          minHeight: 48,
-                        ),
+                      _stopAction(
+                        label: 'Move stop ${i + 1} up',
+                        icon: Icons.arrow_upward,
+                        enabled: i > 0,
+                        tooltip: i > 0
+                            ? 'Move stop ${i + 1} earlier'
+                            : 'Already the first stop',
+                        onPressed: () => moveWaypoint(ref, i, i - 1),
+                      ),
+                      _stopAction(
+                        label: 'Move stop ${i + 1} down',
+                        icon: Icons.arrow_downward,
+                        enabled: i < stops.length - 1,
+                        tooltip: i < stops.length - 1
+                            ? 'Move stop ${i + 1} later'
+                            : 'Already the last stop',
+                        onPressed: () => moveWaypoint(ref, i, i + 1),
+                      ),
+                      _stopAction(
+                        label: 'Replace stop ${i + 1} with search result',
+                        icon: Icons.swap_horiz,
+                        enabled: replacement != null,
+                        tooltip: replacement == null
+                            ? 'Search a place to replace this stop'
+                            : 'Replace stop ${i + 1} with the search result',
+                        onPressed: () => replaceWaypoint(ref, i, replacement!),
+                      ),
+                      _stopAction(
+                        label: 'Remove stop ${i + 1}',
+                        icon: Icons.close,
+                        enabled: true,
+                        tooltip: 'Remove stop ${i + 1}',
                         onPressed: () => removeWaypoint(ref, i),
                       ),
                     ],
@@ -1269,6 +1373,32 @@ class _WaypointStops extends ConsumerWidget {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// 48dp stop action with an explicit Semantics label and a disabled reason.
+  Widget _stopAction({
+    required String label,
+    required IconData icon,
+    required bool enabled,
+    required String tooltip,
+    required VoidCallback onPressed,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        label: label,
+        button: true,
+        enabled: enabled,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: IconButton(
+            icon: Icon(icon, size: 20),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: enabled ? onPressed : null,
+          ),
         ),
       ),
     );

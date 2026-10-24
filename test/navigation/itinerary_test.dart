@@ -5,6 +5,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/widgets/nav_banner.dart';
 import 'package:navora/features/home/widgets/route_itinerary_sheet.dart';
+import 'package:navora/features/navigation/elevation_profile.dart';
+import 'package:navora/features/navigation/elevation_repository.dart';
 import 'package:navora/features/navigation/route_models.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 
@@ -54,11 +56,55 @@ Widget buildBannerHarness({LatLng? me, bool navigating = true}) {
       myPositionProvider.overrideWith(
         (ref) => me ?? const LatLng(18.6545, 73.9412),
       ),
+      // Hermetic: the itinerary's elevation section stays hidden unless a
+      // test supplies a profile (never hits OpenTopoData from a widget test).
+      activeElevationProfileProvider.overrideWith((ref) async => null),
     ],
     child: const MaterialApp(
       home: Scaffold(body: NavHeaderBanner()),
     ),
   );
+}
+
+/// A real profile from pure math (no network): 500 -> 540 -> 520 m.
+ElevationProfile elevationFixture() =>
+    buildElevationProfile(const [
+      ElevationSample(distanceM: 0, elevationM: 500),
+      ElevationSample(distanceM: 500, elevationM: 540),
+      ElevationSample(distanceM: 1000, elevationM: 520),
+    ])!;
+
+/// Harness that opens the itinerary sheet directly, with an optional profile.
+Widget buildSheetHarness({ElevationProfile? profile}) {
+  return ProviderScope(
+    overrides: [
+      routesProvider.overrideWith(
+        (ref) => Future.value([sampleItineraryRoute()]),
+      ),
+      navigatingProvider.overrideWith((ref) => true),
+      myPositionProvider.overrideWith(
+        (ref) => const LatLng(18.6545, 73.9412),
+      ),
+      activeElevationProfileProvider.overrideWith((ref) async => profile),
+    ],
+    child: MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => RouteItinerarySheet.show(context),
+            child: const Text('Open itinerary'),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> openItinerary(WidgetTester t, {ElevationProfile? profile}) async {
+  await t.pumpWidget(buildSheetHarness(profile: profile));
+  await t.pump();
+  await t.tap(find.text('Open itinerary'));
+  await t.pumpAndSettle();
 }
 
 /// Default harness: navigating at the first step with a next maneuver ahead.
@@ -159,6 +205,7 @@ void main() {
           myPositionProvider.overrideWith(
             (ref) => const LatLng(18.6545, 73.9412),
           ),
+          activeElevationProfileProvider.overrideWith((ref) async => null),
         ],
         child: MaterialApp(
           home: Scaffold(
@@ -184,5 +231,36 @@ void main() {
         find.widgetWithText(ListTile, 'Arrive at destination'),
         findsOneWidget);
     expect(t.takeException(), isNull);
+  });
+
+  group('elevation section', () {
+    testWidgets('hidden honestly when no profile is available', (t) async {
+      await openItinerary(t);
+      expect(find.byKey(const Key('elevation-section')), findsNothing);
+      expect(find.byKey(const Key('elevation-sparkline')), findsNothing);
+      expect(find.textContaining('SRTM30m'), findsNothing);
+      // The step list still renders.
+      expect(find.widgetWithText(ListTile, 'Head north'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('shows sparkline, gain/loss and attribution when available',
+        (t) async {
+      await openItinerary(t, profile: elevationFixture());
+      final section = find.byKey(const Key('elevation-section'));
+      expect(section, findsOneWidget);
+      // Display-only section still keeps a 48 dp minimum target box.
+      expect(t.getSize(section).height, greaterThanOrEqualTo(48));
+      expect(find.byKey(const Key('elevation-sparkline')), findsOneWidget);
+      // Pure gain/loss from the fixture: 500 -> 540 -> 520 m.
+      expect(find.textContaining('40 m ascent'), findsOneWidget);
+      expect(find.textContaining('20 m descent'), findsOneWidget);
+      // Keyless-data attribution is always visible with the section.
+      expect(find.textContaining('SRTM30m / OpenTopoData'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Elevation profile')), findsOneWidget);
+      // Steps are unaffected by the extra section.
+      expect(find.widgetWithText(ListTile, 'Head north'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
   });
 }

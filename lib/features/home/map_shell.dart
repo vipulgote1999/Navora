@@ -20,6 +20,7 @@ import 'package:navora/features/home/widgets/offline_banner.dart';
 import 'package:navora/features/home/widgets/trip_drawer.dart';
 import 'package:navora/features/home/widgets/trip_nav_bar.dart';
 import 'package:navora/features/home/widgets/trip_vibe_sheet.dart';
+import 'package:navora/features/navigation/ruler.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 import 'package:navora/features/navigation/voice/voice_guidance_host.dart';
 import 'package:navora/features/tracks/data/track_recorder.dart';
@@ -90,6 +91,9 @@ class _MapShellState extends ConsumerState<MapShell>
     unawaited(loadSavedTripIds(ref));
     // One-shot hydrate of the saved map style; same silent fallback.
     unawaited(loadMapStyle(ref));
+    // One-shot hydrate of the last camera viewport (MAP-007); corrupt/missing
+    // prefs keep the hardcoded defaults, never throw.
+    unawaited(loadLastViewport(ref));
     // Startup location prompt: once per installation. Post-frame so the
     // system dialog opens over the first rendered map frame; on grant the
     // silent auto-start below picks up tracking immediately.
@@ -231,6 +235,8 @@ class _MapShellState extends ConsumerState<MapShell>
                     const SizedBox(height: 8),
                     const _SearchResultsDropdown(),
                     const AssistChips(),
+                    // W3 ruler: hint + Clear/Done actions while measuring.
+                    if (ref.watch(rulerModeProvider)) const _RulerBar(),
                   ],
                   if (navIndex == 1) const Expanded(child: YouTripsOverlay()),
                   if (navIndex == 2) const Expanded(child: ContributeOverlay()),
@@ -546,3 +552,77 @@ class ContributeOverlay extends StatelessWidget {
     );
   }
 }
+
+/// Ruler bar (W3 micro-win): distance readout + Clear/Done.
+///
+/// Sits under the search chrome only while ruler mode is on — no chrome
+/// redesign, no scrollable inside the map stack (audit §6.5). Every action is
+/// a 48 dp target with an explicit Semantics label; the distance label is
+/// plain readable text.
+class _RulerBar extends ConsumerWidget {
+  const _RulerBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final measurement =
+        RulerMeasurement.fromPoints(ref.watch(rulerPointsProvider));
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Material(
+        elevation: 3,
+        borderRadius: BorderRadius.circular(12),
+        color: theme.colorScheme.surface,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+          child: Row(
+            children: [
+              Icon(
+                Icons.straighten,
+                size: 20,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  measurement?.label ?? 'Tap two points to measure',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Semantics(
+                label: 'Clear measurement',
+                button: true,
+                container: true,
+                excludeSemantics: true,
+                onTap: () => clearRuler(ref.read),
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: () => clearRuler(ref.read),
+                  child: const Text('Clear'),
+                ),
+              ),
+              Semantics(
+                label: 'Exit measure mode',
+                button: true,
+                container: true,
+                excludeSemantics: true,
+                onTap: () => setRulerMode(ref.read, false),
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: () => setRulerMode(ref.read, false),
+                  child: const Text('Done'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+

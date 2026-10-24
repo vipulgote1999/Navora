@@ -5,7 +5,9 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:navora/shared/services/telemetry.dart';
 
+import 'avoid_options.dart';
 import 'route_models.dart' as tripmodels;
+import 'valhalla_models.dart';
 
 /// Debug-only routing log. Visible via `adb logcat | grep Navora:routing`
 /// in debug builds; compiled out of release builds.
@@ -29,11 +31,28 @@ String routeModePathPrefix(RouteMode mode) => switch (mode) {
       RouteMode.foot => 'routed-foot',
     };
 
+/// True when [point] is safe to send to a routing service.
+///
+/// Rejects NaN/infinite/out-of-range coordinates (a malformed waypoint must
+/// never reach a URL or a request body — W2-3 stop-editing hygiene).
+bool isValidRoutePoint(LatLng point) {
+  if (!point.latitude.isFinite || !point.longitude.isFinite) return false;
+  if (point.latitude < -90 || point.latitude > 90) return false;
+  if (point.longitude < -180 || point.longitude > 180) return false;
+  return true;
+}
+
+/// Drops malformed intermediate stops, preserving order.
+List<LatLng> sanitizeRoutePoints(Iterable<LatLng> points) =>
+    [for (final point in points) if (isValidRoutePoint(point)) point];
+
 /// OSRM `lng,lat;…` coordinate string: [origin], then up to 3 [waypoints]
-/// in order, then [destination]. Extra waypoints are dropped (max 3).
+/// in order, then [destination]. Extra/malformed waypoints are dropped.
 String osrmCoords(LatLng origin, List<LatLng> waypoints, LatLng destination) {
   String pt(LatLng p) => '${p.longitude},${p.latitude}';
-  return [origin, ...waypoints.take(3), destination].map(pt).join(';');
+  return [origin, ...sanitizeRoutePoints(waypoints).take(3), destination]
+      .map(pt)
+      .join(';');
 }
 
 /// Keyless OSRM routing repository (the only live routing path).
@@ -138,6 +157,160 @@ class RoutingRepository {
     } finally {
       if (owned) httpClient.close();
     }
+  }
+
+  /// Free keyless Valhalla endpoint used when avoid options are active.
+  static const valhallaRouteHost = 'valhalla1.openstreetmap.de';
+  static const valhallaRoutePath = '/route';
+
+  /// Multi-mode routing with avoid options (W2-3).
+  ///
+  /// - no avoid options, or a non-drive mode: delegates to
+  ///   [fetchRoutesForMode], so the existing free OSRM path is unchanged
+  ///   (bike/foot never receive invalid Valhalla parameters — OSRM rejects
+  ///   `exclude`, probed HTTP 400);
+  /// - drive + at least one avoid option: one POST to the free keyless
+  ///   Valhalla endpoint with explicit `costing_options.auto` 0|1 values
+  ///   (probed HTTP 200). Still one request per refetch (fair use).
+  ///
+  /// Never throws: any failure degrades to an empty route list.
+  Future<List<tripmodels.TripRoute>> fetchRoutesWithOptions({
+    required LatLng origin,
+    required LatLng destination,
+    required RouteMode mode,
+    List<LatLng> waypoints = const [],
+    AvoidOptions avoidOptions = const AvoidOptions(),
+    http.Client? client,
+  }) async {
+    if (mode != RouteMode.drive || avoidOptions.isEmpty) {
+      return fetchRoutesForMode(
+        origin: origin,
+        destination: destination,
+        mode: mode,
+        waypoints: waypoints,
+        client: client,
+      );
+    }
+    return _fetchAvoidRoutes(
+      origin: origin,
+      destination: destination,
+      waypoints: waypoints,
+      avoidOptions: avoidOptions,
+      client: client,
+    );
+  }
+
+  /// POSTs one Valhalla `/route` request and maps the trips onto TripRoutes.
+  Future<List<tripmodels.TripRoute>> _fetchAvoidRoutes({
+    required LatLng origin,
+    required LatLng destination,
+    required List<LatLng> waypoints,
+    required AvoidOptions avoidOptions,
+    http.Client? client,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    void log(bool ok, int count) => Telemetry.event('route_fetch', {
+          'source': 'valhalla',
+          'ms': stopwatch.elapsedMilliseconds,
+          'ok': ok,
+          'count': count,
+        });
+    if (!isValidRoutePoint(origin) || !isValidRoutePoint(destination)) {
+      log(false, 0);
+      return const [];
+    }
+    final stops = sanitizeRoutePoints(waypoints);
+    final owned = client == null;
+    final httpClient = client ?? http.Client();
+    try {
+      final body = jsonEncode({
+        'locations': [
+          for (final point in [origin, ...stops, destination])
+            {'lat': point.latitude, 'lon': point.longitude},
+        ],
+        'costing': 'auto',
+        // Two alternates keep parity with the OSRM alternatives=true UX.
+        'alternates': 2,
+        'costing_options': toValhallaCosting(avoidOptions),
+        'directions_options': {'units': 'kilometers'},
+      });
+      final res = await httpClient
+          .post(
+            Uri.https(valhallaRouteHost, valhallaRoutePath),
+            headers: const {
+              'Content-Type': 'application/json',
+              'User-Agent': _userAgent,
+            },
+            body: body,
+          )
+          .timeout(_timeout);
+      if (res.statusCode != 200) {
+        _routeLog('valhalla HTTP ${res.statusCode}');
+        log(false, 0);
+        return const [];
+      }
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map<String, dynamic>) {
+        log(false, 0);
+        return const [];
+      }
+      final routes = <tripmodels.TripRoute>[];
+      for (final result in parseValhallaRoutes(decoded)) {
+        final route = _toTripRoute(result);
+        if (route != null) routes.add(route);
+      }
+      log(routes.isNotEmpty, routes.length);
+      return routes;
+    } catch (error) {
+      _routeLog('valhalla failed: $error');
+      log(false, 0);
+      return const [];
+    } finally {
+      if (owned) httpClient.close();
+    }
+  }
+
+  /// Maps one Valhalla trip to the app's TripRoute (steps + truthful flags).
+  tripmodels.TripRoute? _toTripRoute(RouteResult result) {
+    if (result.points.length < 2) return null;
+    final steps = <tripmodels.RouteStep>[];
+    for (final maneuver in result.maneuvers) {
+      final mapped = osrmManeuverFromValhalla(
+        maneuver.type,
+        maneuver.modifier,
+      );
+      final location = result.points[
+        maneuver.beginShapeIndex.clamp(0, result.points.length - 1)
+      ];
+      final instruction = maneuver.instruction.trim();
+      steps.add(tripmodels.RouteStep(
+        instruction: instruction.isEmpty ? 'Continue' : instruction,
+        maneuverType: mapped.type,
+        modifier: mapped.modifier,
+        distanceM: maneuver.distanceM,
+        durationS: maneuver.timeS,
+        location: location,
+      ));
+    }
+    if (steps.isEmpty) {
+      steps.add(tripmodels.RouteStep(
+        instruction: 'Head to destination',
+        maneuverType: 'depart',
+        modifier: '',
+        distanceM: result.distanceM,
+        durationS: result.durationS,
+        location: result.points.first,
+      ));
+    }
+    return tripmodels.TripRoute(
+      points: result.points,
+      distanceM: result.distanceM,
+      durationS: result.durationS,
+      steps: steps,
+      hasToll: result.hasToll,
+      hasHighway: result.hasHighway,
+      hasFerry: result.hasFerry,
+    );
   }
 
   /// GETs an OSRM `/route/v1` [uri] and parses alternates best-first.

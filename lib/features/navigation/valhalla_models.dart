@@ -27,12 +27,21 @@ class RouteResult {
   final List<RouteManeuver> maneuvers;
   final String engine;
 
+  /// Truthful summary flags (W2-3): null means the payload did not say, so
+  /// the UI renders no badge instead of inventing one (audit §6.10).
+  final bool? hasToll;
+  final bool? hasHighway;
+  final bool? hasFerry;
+
   const RouteResult({
     required this.points,
     required this.distanceM,
     required this.durationS,
     required this.maneuvers,
     required this.engine,
+    this.hasToll,
+    this.hasHighway,
+    this.hasFerry,
   });
 }
 
@@ -42,10 +51,26 @@ class RouteManeuver {
   final double distanceM;
   final int index;
 
+  /// Index into the route shape where this maneuver starts (used to give the
+  /// derived TripRoute step a location for the banner/itinerary).
+  final int beginShapeIndex;
+
+  /// Raw Valhalla maneuver type (int) and modifier string, mapped to the
+  /// OSRM-style strings by [osrmManeuverFromValhalla].
+  final int? type;
+  final String modifier;
+
+  /// Maneuver duration in seconds (Valhalla time).
+  final double timeS;
+
   const RouteManeuver({
     required this.instruction,
     required this.distanceM,
     required this.index,
+    this.beginShapeIndex = 0,
+    this.type,
+    this.modifier = '',
+    this.timeS = 0,
   });
 }
 
@@ -94,32 +119,63 @@ List<LatLng> decodePolyline(String encoded, {int precision = 6}) {
 /// Summary `length` and maneuver `length` are kilometres → converted to
 /// metres; `time` is seconds. Shape uses precision 6. Never throws.
 RouteResult? parseValhallaRoute(Map<String, dynamic> json) {
+  return _parseTrip(json['trip']);
+}
+
+/// Parses the main trip plus `alternates` (best-first, capped at [maxRoutes]).
+///
+/// Valhalla returns alternates as `{trip: {...}}` entries. Malformed
+/// entries are skipped, so an empty list means no usable route. Never throws.
+List<RouteResult> parseValhallaRoutes(
+  Map<String, dynamic> json, {
+  int maxRoutes = 3,
+}) {
+  final out = <RouteResult>[];
+  final main = _parseTrip(json['trip']);
+  if (main != null) out.add(main);
+  final alternates = json['alternates'];
+  if (alternates is List) {
+    for (final alternate in alternates) {
+      if (out.length >= maxRoutes) break;
+      if (alternate is! Map) continue;
+      final parsed = _parseTrip(alternate['trip']);
+      if (parsed != null) out.add(parsed);
+    }
+  }
+  return out;
+}
+
+RouteResult? _parseTrip(Object? rawTrip) {
   try {
-    final Map<String, dynamic>? trip = json['trip'] as Map<String, dynamic>?;
-    if (trip == null) return null;
-    final List<dynamic>? legs = trip['legs'] as List<dynamic>?;
+    if (rawTrip is! Map) return null;
+    final trip = Map<String, dynamic>.from(rawTrip);
+    final legs = trip['legs'] as List<dynamic>?;
     if (legs == null || legs.isEmpty) return null;
-    final Map<String, dynamic> leg = legs[0] as Map<String, dynamic>;
-    final String? shape = leg['shape'] as String?;
+    final leg = legs[0] as Map<String, dynamic>;
+    final shape = leg['shape'] as String?;
     if (shape == null || shape.isEmpty) return null;
-    final List<LatLng> points = decodePolyline(shape, precision: 6);
+    final points = decodePolyline(shape, precision: 6);
 
-    final Map<String, dynamic>? summary =
-        trip['summary'] as Map<String, dynamic>?;
-    final double lengthKm =
-        ((summary?['length'] as num?)?.toDouble()) ?? 0.0;
-    final double timeS = ((summary?['time'] as num?)?.toDouble()) ?? 0.0;
+    final summary = trip['summary'] as Map<String, dynamic>?;
+    final lengthKm = ((summary?['length'] as num?)?.toDouble()) ?? 0.0;
+    final timeS = ((summary?['time'] as num?)?.toDouble()) ?? 0.0;
 
-    final List<dynamic> rawManeuvers =
+    final rawManeuvers =
         (leg['maneuvers'] as List<dynamic>?) ?? <dynamic>[];
-    final List<RouteManeuver> maneuvers = <RouteManeuver>[];
-    for (int i = 0; i < rawManeuvers.length; i++) {
-      final Map<String, dynamic> m =
-          rawManeuvers[i] as Map<String, dynamic>;
+    final maneuvers = <RouteManeuver>[];
+    for (var i = 0; i < rawManeuvers.length; i++) {
+      final raw = rawManeuvers[i];
+      if (raw is! Map) continue;
+      final m = Map<String, dynamic>.from(raw);
       maneuvers.add(RouteManeuver(
         instruction: (m['instruction'] as String?) ?? '',
         distanceM: (((m['length'] as num?)?.toDouble()) ?? 0.0) * 1000.0,
         index: i,
+        beginShapeIndex:
+            ((m['begin_shape_index'] as num?)?.toInt() ?? i).clamp(0, 1 << 20),
+        type: (m['type'] as num?)?.toInt(),
+        modifier: (m['modifier'] as String?) ?? '',
+        timeS: ((m['time'] as num?)?.toDouble()) ?? 0.0,
       ));
     }
 
@@ -129,8 +185,72 @@ RouteResult? parseValhallaRoute(Map<String, dynamic> json) {
       durationS: timeS,
       maneuvers: maneuvers,
       engine: 'valhalla',
+      hasToll: summary?['has_toll'] is bool
+          ? summary!['has_toll'] as bool
+          : null,
+      hasHighway: summary?['has_highway'] is bool
+          ? summary!['has_highway'] as bool
+          : null,
+      hasFerry: summary?['has_ferry'] is bool
+          ? summary!['has_ferry'] as bool
+          : null,
     );
   } catch (_) {
     return null;
+  }
+}
+
+/// Maps a Valhalla maneuver type to the OSRM-style strings the app's icons,
+/// banner and voice policy already understand.
+///
+/// Valhalla types: 1-3 start, 4-6 destination, 7-8 continue, 9-16 turns,
+/// 17-21 ramps/exits, 22-24 stay, 25 merge, 26-27 roundabout, 28-29 ferry.
+({String type, String modifier}) osrmManeuverFromValhalla(
+  int? type,
+  String modifier,
+) {
+  final m = modifier.trim().toLowerCase();
+  String fallbackModifier(String value) => m.isEmpty ? value : m;
+  switch (type) {
+    case 1:
+    case 2:
+    case 3:
+      return (type: 'depart', modifier: m);
+    case 4:
+    case 5:
+    case 6:
+      return (type: 'arrive', modifier: '');
+    case 7:
+    case 8:
+    case 22:
+    case 23:
+    case 24:
+      return (type: 'continue', modifier: m);
+    case 12:
+    case 13:
+      return (type: 'turn', modifier: 'uturn');
+    case 9:
+    case 10:
+    case 11:
+    case 14:
+    case 15:
+    case 16:
+      return (type: 'turn', modifier: fallbackModifier('right'));
+    case 17:
+    case 18:
+    case 19:
+    case 20:
+    case 21:
+      return (type: 'ramp', modifier: m);
+    case 25:
+      return (type: 'merge', modifier: m);
+    case 26:
+    case 27:
+      return (type: 'roundabout', modifier: m);
+    case 28:
+    case 29:
+      return (type: 'ferry', modifier: m);
+    default:
+      return (type: 'continue', modifier: m);
   }
 }

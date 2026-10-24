@@ -303,6 +303,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Navigation'**
   String get settingsNavigationSection;
+
+  /// No description provided for @settingsRoutingSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Routing options'**
+  String get settingsRoutingSection;
+
+  /// No description provided for @settingsAvoidTolls.
+  ///
+  /// In en, this message translates to:
+  /// **'Avoid tolls'**
+  String get settingsAvoidTolls;
+
+  /// No description provided for @settingsAvoidHighways.
+  ///
+  /// In en, this message translates to:
+  /// **'Avoid highways'**
+  String get settingsAvoidHighways;
+
+  /// No description provided for @settingsAvoidFerries.
+  ///
+  /// In en, this message translates to:
+  /// **'Avoid ferries'**
+  String get settingsAvoidFerries;
+
+  /// No description provided for @settingsAvoidNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Avoid options switch drive routes to Valhalla (free, keyless). Bike and walk routes keep their OSRM defaults.'**
+  String get settingsAvoidNote;
 }
 
 class _AppLocalizationsDelegate

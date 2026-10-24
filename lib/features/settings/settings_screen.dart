@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/providers/search_history_provider.dart';
+import 'package:navora/features/navigation/route_providers.dart';
 import 'package:navora/features/navigation/voice/voice_guidance_controller.dart';
 import 'package:navora/l10n/app_localizations.dart';
 
@@ -99,6 +100,36 @@ class SettingsScreen extends ConsumerWidget {
             value: settings.compassEnabled,
             onChanged: (value) => unawaited(
               ref.read(settingsProvider.notifier).setCompassEnabled(value),
+            ),
+          ),
+          const Divider(),
+          _SectionHeader(l10n.settingsRoutingSection),
+          _SwitchRow(
+            key: const Key('settings-avoid-tolls'),
+            label: l10n.settingsAvoidTolls,
+            value: ref.watch(avoidTollsProvider),
+            onChanged: (value) =>
+                ref.read(avoidTollsProvider.notifier).state = value,
+          ),
+          _SwitchRow(
+            key: const Key('settings-avoid-highways'),
+            label: l10n.settingsAvoidHighways,
+            value: ref.watch(avoidHighwaysProvider),
+            onChanged: (value) =>
+                ref.read(avoidHighwaysProvider.notifier).state = value,
+          ),
+          _SwitchRow(
+            key: const Key('settings-avoid-ferries'),
+            label: l10n.settingsAvoidFerries,
+            value: ref.watch(avoidFerriesProvider),
+            onChanged: (value) =>
+                ref.read(avoidFerriesProvider.notifier).state = value,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Text(
+              l10n.settingsAvoidNote,
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
           const Divider(),

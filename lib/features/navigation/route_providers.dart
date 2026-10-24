@@ -2,11 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:latlong2/latlong.dart';
+import 'package:navora/core/links/link_parser.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/trips/data/demo_bhosari_route.dart';
 import 'package:navora/features/trips/data/demo_convoy_repository.dart';
 import 'package:navora/features/trips/providers/trip_providers.dart';
 
+import 'avoid_options.dart';
 import 'drive_simulator.dart';
 import 'route_models.dart';
 import 'routing_repository.dart';
@@ -59,47 +61,109 @@ final arrivalAskedForProvider = StateProvider<LatLng?>((ref) => null);
 /// guidance) but NOT [modeEtasProvider], which caches one request per mode.
 final routeModeProvider = StateProvider<RouteMode>((ref) => RouteMode.drive);
 
-/// Honest route prefs (Task 5): the OSRM car profile cannot enforce
-/// avoid-tolls/avoid-highways, so when true NO `exclude=motorway` is sent —
-/// the sheet shows a `Filtered locally — coming soon` note instead of
-/// silently claiming filtered routing. Default false.
+/// Avoid prefs for the drive route (W2-3).
 ///
-/// W2-3 revives Valhalla for this path (OSRM cannot express `exclude`);
-/// until then these stay honest toggles.
+/// When any is true the route request switches to the free keyless Valhalla
+/// endpoint with explicit `costing_options.auto` 0|1 values (probed HTTP
+/// 200); with none active the existing OSRM path is unchanged. Bike/foot
+/// avoid is unsupported (OSRM rejects `exclude` — probed 400) and the UI
+/// disables those toggles with an honest reason.
 final avoidTollsProvider = StateProvider<bool>((ref) => false);
 final avoidHighwaysProvider = StateProvider<bool>((ref) => false);
+final avoidFerriesProvider = StateProvider<bool>((ref) => false);
 
-/// Intermediate stops (Task 5, max 3), inserted between origin and
-/// destination by [RoutingRepository.fetchRoutesForMode]. Written by the
-/// sheet's `Add stops` control from the current search focus; cleared by
+/// Active avoid selection consumed by [routesProvider].
+final avoidOptionsProvider = Provider<AvoidOptions>((ref) {
+  return AvoidOptions(
+    toll: ref.watch(avoidTollsProvider),
+    motorway: ref.watch(avoidHighwaysProvider),
+    ferry: ref.watch(avoidFerriesProvider),
+  );
+});
+
+/// Whether avoid options can be honoured for [mode].
+///
+/// Only drive: the free OSRM bike/foot profiles expose no avoid classes
+/// (probed HTTP 400), so those modes keep the honest disabled state.
+bool avoidOptionsSupportedForMode(RouteMode mode) => mode == RouteMode.drive;
+
+/// Intermediate stops, inserted between origin and destination.
+///
+/// Capped at [maxWaypoints] (5) - one request per edit keeps the free
+/// OSRM/Valhalla hosts within fair use regardless of stop count.
+/// Written by the sheet's `Add stops` / stop-editing controls; cleared by
 /// [setRouteEndpoints]/[clearRoute] (new endpoints invalidate old stops).
 final waypointsProvider = StateProvider<List<LatLng>>((ref) => const []);
 
 /// Maximum intermediate stops ([waypointsProvider]).
-const maxWaypoints = 3;
+///
+/// Organic Maps supports multiple route points; 5 keeps every request one
+/// single OSRM/Valhalla call (fair-use: no fan-out per stop).
+const maxWaypoints = 5;
 
 /// Appends [stop] to [waypointsProvider] (max [maxWaypoints]; extra taps
 /// hold). Resets the selected alternate (a waypoint refetch can return
 /// fewer alternates — same reset as [setRouteEndpoints]).
-void addWaypoint(WidgetRef ref, LatLng stop) {
-  final current = ref.read(waypointsProvider);
+void addWaypoint(WidgetRef ref, LatLng stop) => addWaypointFrom(ref.read, stop);
+
+/// [addWaypoint] for non-widget callers/tests.
+void addWaypointFrom(ProviderReader read, LatLng stop) {
+  final current = read(waypointsProvider);
   if (current.length >= maxWaypoints) return;
-  ref.read(waypointsProvider.notifier).state = [...current, stop];
-  ref.read(selectedRouteIndexProvider.notifier).state = 0;
+  if (!isValidRoutePoint(stop)) return;
+  read(waypointsProvider.notifier).state = [...current, stop];
+  read(selectedRouteIndexProvider.notifier).state = 0;
+}
+
+/// Replaces the stop at [index] with [stop] (clamped; never throws).
+void replaceWaypoint(WidgetRef ref, int index, LatLng stop) =>
+    replaceWaypointFrom(ref.read, index, stop);
+
+/// [replaceWaypoint] for non-widget callers/tests.
+void replaceWaypointFrom(ProviderReader read, int index, LatLng stop) {
+  final current = read(waypointsProvider);
+  if (current.isEmpty || !isValidRoutePoint(stop)) return;
+  final clamped = index.clamp(0, current.length - 1);
+  read(waypointsProvider.notifier).state = [
+    for (var i = 0; i < current.length; i++) i == clamped ? stop : current[i],
+  ];
+  read(selectedRouteIndexProvider.notifier).state = 0;
+}
+
+/// Moves the stop at [from] to position [to] (both clamped; never throws).
+void moveWaypoint(WidgetRef ref, int from, int to) =>
+    moveWaypointFrom(ref.read, from, to);
+
+/// [moveWaypoint] for non-widget callers/tests.
+void moveWaypointFrom(ProviderReader read, int from, int to) {
+  final current = read(waypointsProvider);
+  if (current.length < 2) return;
+  final source = from.clamp(0, current.length - 1);
+  final target = to.clamp(0, current.length - 1);
+  if (source == target) return;
+  final next = [...current];
+  final stop = next.removeAt(source);
+  next.insert(target, stop);
+  read(waypointsProvider.notifier).state = next;
+  read(selectedRouteIndexProvider.notifier).state = 0;
 }
 
 /// Removes the stop at [index] (clamped like [selectedRouteIndexProvider]
 /// readers: a reroute can shrink the list under a stale index). No-op
 /// when empty; resets the selected alternate. Never throws.
-void removeWaypoint(WidgetRef ref, int index) {
-  final current = ref.read(waypointsProvider);
+void removeWaypoint(WidgetRef ref, int index) =>
+    removeWaypointFrom(ref.read, index);
+
+/// [removeWaypoint] for non-widget callers/tests.
+void removeWaypointFrom(ProviderReader read, int index) {
+  final current = read(waypointsProvider);
   if (current.isEmpty) return;
   final clamped = index.clamp(0, current.length - 1);
-  ref.read(waypointsProvider.notifier).state = [
+  read(waypointsProvider.notifier).state = [
     for (var i = 0; i < current.length; i++)
       if (i != clamped) current[i],
   ];
-  ref.read(selectedRouteIndexProvider.notifier).state = 0;
+  read(selectedRouteIndexProvider.notifier).state = 0;
 }
 
 /// All routes for [routeOriginProvider] → [routeDestinationProvider] in
@@ -118,13 +182,41 @@ final routesProvider = FutureProvider<List<TripRoute>>((ref) async {
   if (origin == null || destination == null) return const [];
   final mode = ref.watch(routeModeProvider);
   final waypoints = ref.watch(waypointsProvider);
-  return ref.watch(routingRepositoryProvider).fetchRoutesForMode(
+  // W2-3: avoid options switch the request to Valhalla (drive only); this
+  // provider is the single refetch point, so a toggle costs exactly one
+  // request and the index guard below clamps the selection afterwards
+  // (audit §6.1/§6.8 - no reroute logic in a widget).
+  final avoidOptions = ref.watch(avoidOptionsProvider);
+  return ref.watch(routingRepositoryProvider).fetchRoutesWithOptions(
         origin: origin,
         destination: destination,
         mode: mode,
         waypoints: waypoints,
+        avoidOptions: avoidOptions,
       );
 });
+
+/// The current route request as a shareable [RouteLink], or null when the
+/// endpoints are unset.
+///
+/// Uses the same link format the deep-link parser accepts (W1-5), so a shared
+/// route round-trips: origin, destination, up to [maxRouteLinkWaypoints]
+/// stops and the travel mode.
+RouteLink? currentRouteLink(ProviderReader read) {
+  final origin = read(routeOriginProvider);
+  final destination = read(routeDestinationProvider);
+  if (origin == null || destination == null) return null;
+  return RouteLink(
+    origin: origin,
+    destination: destination,
+    waypoints: read(waypointsProvider).take(maxRouteLinkWaypoints).toList(),
+    mode: switch (read(routeModeProvider)) {
+      RouteMode.drive => LinkTravelMode.drive,
+      RouteMode.bike => LinkTravelMode.bike,
+      RouteMode.foot => LinkTravelMode.foot,
+    },
+  );
+}
 
 /// Clamps [selectedRouteIndexProvider] on every [routesProvider] emission.
 ///

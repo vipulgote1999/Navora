@@ -24,6 +24,7 @@ import 'package:navora/features/home/widgets/place_details_sheet.dart';
 import 'package:navora/features/home/tracking/location_permission.dart';
 import 'package:navora/features/navigation/drive_camera.dart';
 import 'package:navora/features/navigation/route_models.dart';
+import 'package:navora/features/navigation/ruler.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 import 'package:navora/features/tracks/providers/track_providers.dart';
 import 'package:navora/features/trips/data/demo_bhosari_route.dart';
@@ -297,6 +298,15 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   ml.Line? _trackLine;
   String _trackKey = '';
 
+  /// W3 ruler: ONE measurement line + A/B pins + distance label, reconciled
+  /// with the same stable-key lifecycle as every other annotation.
+  ml.Line? _rulerLine;
+  String _rulerKey = '';
+
+  /// Whether the persisted viewport was already applied to the camera
+  /// (one-shot; never fights guidance or follow-me).
+  bool _restoredViewportApplied = false;
+
   /// Route signature of the last camera frame (see [_maybeFrameRoute]).
   String _fitKey = '';
   bool _esriAdded = false;
@@ -355,6 +365,8 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       setState(() => _styleFailed = true);
     });
     _applyFollow(ref.read(mapFollowModeProvider));
+    final restored = ref.read(lastViewportProvider);
+    if (restored != null) unawaited(_applyRestoredViewport(restored));
   }
 
   void _onStyleLoaded() {
@@ -369,7 +381,11 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     // below rebuilds it from [trackOverlayProvider] (audit §6.6).
     _trackLine = null;
     _trackKey = '';
+    _rulerLine = null;
+    _rulerKey = '';
     unawaited(_syncSymbols());
+    final restored = ref.read(lastViewportProvider);
+    if (restored != null) unawaited(_applyRestoredViewport(restored));
   }
 
   /// Esri World Imagery overlay for satellite style (hybrid look).
@@ -592,6 +608,13 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       center: _camCenter == null ? null : _toLatLng(_camCenter!),
       zoom: _camZoom,
     );
+    // MAP-007: persist the settled camera (debounced; bounded writes).
+    final center = _camCenter;
+    if (center != null) {
+      ref.read(lastViewportSaverProvider).save(
+            MapViewport(center: _toLatLng(center), zoom: _camZoom),
+          );
+    }
     _schedulePoiFetch();
   }
 
@@ -1002,6 +1025,11 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
           );
         }
       }
+      // W3 ruler annotations are reconciled separately below; keep them
+      // alive across this surplus sweep.
+      if (RulerMeasurement.fromPoints(ref.read(rulerPointsProvider)) != null) {
+        keep.addAll(const ['ruler-a', 'ruler-b', 'ruler-label']);
+      }
       // Drop surplus.
       for (final key in _syms.keys.toList()) {
         if (!keep.contains(key)) {
@@ -1020,6 +1048,7 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       }
       await _syncLines();
       await _syncTrackLine();
+      await _syncRuler(c);
     } catch (_) {
       // Style torn down mid-sync (e.g. style switch): next sync repairs.
     }
@@ -1138,6 +1167,110 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       _trackLine = null;
       _trackKey = '';
     }
+  }
+
+  /// Reconciles the W3 ruler: ONE line + A/B pins + a distance label,
+  /// updated only when the two tapped points change. Stable keys let the
+  /// style-load resync rebuild the ruler (audit §6.6); one line, so a
+  /// measurement never adds per-point annotations (audit §6.7).
+  Future<void> _syncRuler(ml.MapLibreMapController c) async {
+    final measurement =
+        RulerMeasurement.fromPoints(ref.read(rulerPointsProvider));
+    String at(LatLng point) =>
+        '${point.latitude.toStringAsFixed(6)},'
+        '${point.longitude.toStringAsFixed(6)}';
+    final key = measurement == null
+        ? 'none'
+        : '${at(measurement.a)}|${at(measurement.b)}';
+    if (key == _rulerKey) return;
+    _rulerKey = key;
+    for (final rulerKey in const ['ruler-a', 'ruler-b', 'ruler-label']) {
+      final symbol = _syms.remove(rulerKey);
+      if (symbol != null) {
+        try {
+          await c.removeSymbol(symbol);
+        } catch (_) {
+          // Style torn down: the next load rebuilds from providers.
+        }
+      }
+      _tapActions.remove(rulerKey);
+    }
+    final previousLine = _rulerLine;
+    if (previousLine != null) {
+      try {
+        await c.removeLine(previousLine);
+      } catch (_) {}
+      _rulerLine = null;
+    }
+    if (measurement == null) return;
+    try {
+      _rulerLine = await c.addLine(
+        ml.LineOptions(
+          geometry: [_mlLatLng(measurement.a), _mlLatLng(measurement.b)],
+          lineColor: '#00796B',
+          lineWidth: 4,
+          lineOpacity: 0.9,
+        ),
+      );
+      _syms['ruler-a'] = await c.addSymbol(
+        ml.SymbolOptions(
+          geometry: _mlLatLng(measurement.a),
+          iconImage: 'marker',
+          iconColor: '#00796B',
+          iconSize: 0.7,
+        ),
+      );
+      _syms['ruler-b'] = await c.addSymbol(
+        ml.SymbolOptions(
+          geometry: _mlLatLng(measurement.b),
+          iconImage: 'marker',
+          iconColor: '#00796B',
+          iconSize: 0.7,
+        ),
+      );
+      _syms['ruler-label'] = await c.addSymbol(
+        ml.SymbolOptions(
+          geometry: _mlLatLng(measurement.midpoint),
+          textField: measurement.label,
+          textSize: 14,
+          textColor: '#FFFFFF',
+          textHaloColor: '#00796B',
+          textHaloWidth: 3.0,
+        ),
+      );
+    } catch (_) {
+      _rulerLine = null;
+      _rulerKey = '';
+    }
+  }
+
+  /// One map tap during ruler mode: A, then B, then a fresh A.
+  ///
+  /// The first parameter is the raw screen point; the typed MapLibre callback
+  /// passes `Point<double>`, but that class is not re-exported here, so the
+  /// parameter is accepted as `Object?` (still assignable, and unused).
+  void _onMapClick(Object? point, ml.LatLng coordinates) {
+    if (!ref.read(rulerModeProvider)) return;
+    rulerMapTap(ref.read, LatLng(coordinates.latitude, coordinates.longitude));
+  }
+
+  /// Applies the persisted viewport once (MAP-007).
+  ///
+  /// Camera ownership order is preserved: guidance and follow-me win, so a
+  /// restored viewport never fights the driving camera (audit §6.8 spirit).
+  Future<void> _applyRestoredViewport(MapViewport viewport) async {
+    if (_ml == null || _restoredViewportApplied) return;
+    if (ref.read(navigatingProvider) ||
+        ref.read(mapFollowModeProvider) != FollowMode.none) {
+      return;
+    }
+    _restoredViewportApplied = true;
+    await _driveTo(
+      viewport.center,
+      viewport.zoom.clamp(minPersistedZoom, maxPersistedZoom),
+      0,
+      0,
+    );
   }
 
   /// Installs the runtime nav images once per live style.
@@ -1364,6 +1497,8 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       _linesKey = '';
       _trackLine = null;
       _trackKey = '';
+      _rulerLine = null;
+      _rulerKey = '';
       _arrowImageAdded = false;
       _carImageAdded = false;
       _poiImagesAdded.clear();
@@ -1376,6 +1511,10 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       unawaited(c.setStyle(mapStyleUrl(next)));
     });
 
+    // MAP-007: hydrate may finish after the first frame; apply once then.
+    ref.listen<MapViewport?>(lastViewportProvider, (_, next) {
+      if (next != null) unawaited(_applyRestoredViewport(next));
+    });
     final native = ref.watch(mapNativeProvider);
     final selectedPlace = ref.watch(selectedPlaceProvider);
     // Keep symbols fresh on provider changes that listeners miss.
@@ -1396,6 +1535,9 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     final navigating = ref.watch(navigatingProvider);
     // W2-1: append the recorded/selected track polyline on the next sync.
     ref.watch(trackOverlayProvider);
+    // W3 ruler: repaint the measurement line/label on mode/point changes.
+    ref.watch(rulerModeProvider);
+    ref.watch(rulerPointsProvider);
     // Avatar swaps rebuild the chevron on the next post-frame sync.
     ref.watch(drivingAvatarProvider);
     // Bookmark pins refresh only when the bookmark list changes.
@@ -1412,8 +1554,12 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
             key: ValueKey<int>(_styleKey),
             styleString: mapStyleUrl(ref.watch(mapStyleProvider)),
             initialCameraPosition: ml.CameraPosition(
-              target: _mlLatLng(convoyMapCenter),
-              zoom: defaultMapZoom,
+              // MAP-007: reopen where the user left off; hardcoded Pune
+              // centre/zoom stay the fallback when nothing is persisted.
+              target: _mlLatLng(
+                ref.read(lastViewportProvider)?.center ?? convoyMapCenter,
+              ),
+              zoom: ref.read(lastViewportProvider)?.zoom ?? defaultMapZoom,
             ),
             // Our symbols draw location in every state (dot + chevron
             // exploring, lone blue arrow guiding) — the native puck would
@@ -1432,6 +1578,8 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
             onStyleLoadedCallback: _onStyleLoaded,
             onCameraMove: _onCameraMove,
             onCameraIdle: _onCameraIdle,
+            // W3 ruler: a map tap sets A then B while measure mode is on.
+            onMapClick: _onMapClick,
             // Long-press drops a pin and opens its place sheet (W1-1).
             onMapLongClick: (_, coords) => unawaited(
               dropPinAt(ref, LatLng(coords.latitude, coords.longitude)),
@@ -1440,6 +1588,12 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
         : _MapPlaceholder(
             onLongPress: () => unawaited(dropPinAt(ref, convoyMapCenter)),
             onDestinationTap: () {
+              // Ruler taps win while measuring: the map is a measuring
+              // canvas, not the destination-pin surface.
+              if (ref.read(rulerModeProvider)) {
+                rulerMapTap(ref.read, convoyMapCenter);
+                return;
+              }
               final trips =
                   ref.read(watchTripsProvider).value ?? const <Trip>[];
               final active = _resolveActive(

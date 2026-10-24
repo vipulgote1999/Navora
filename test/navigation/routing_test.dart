@@ -348,4 +348,35 @@ void main() {
   // are covered by test/navigation/valhalla_parser_test.dart; the legacy
   // Valhalla-primary/OSRM-fallback orchestration (getRoute) was deleted in
   // W0-1, so its tests went with it.
+
+  group('fetchRoutesWithOptions (W2-3)', () {
+    const origin = LatLng(18.6545, 73.9412);
+    const dest = LatLng(18.6645, 73.9512);
+
+    test('empty avoid options keep the unchanged OSRM request', () async {
+      Uri? seen;
+      final client = MockClient((request) async {
+        seen = request.url;
+        return http.Response(jsonEncode(sampleOsrm()), 200);
+      });
+      final routes = await RoutingRepository().fetchRoutesWithOptions(
+        origin: origin,
+        destination: dest,
+        mode: RouteMode.drive,
+        client: client,
+      );
+      expect(routes, hasLength(1));
+      expect(seen!.host, 'router.project-osrm.org');
+      expect(seen.toString(), contains('alternatives=true'));
+    });
+
+    test('OSRM routes carry unknown (null) attribute flags', () {
+      final route = parseOsrmRoute(sampleOsrm())!;
+      expect(route.hasToll, isNull);
+      expect(route.hasHighway, isNull);
+      expect(route.hasFerry, isNull);
+      expect(routeAttributes(route), isEmpty);
+      expect(tollTextFor(route), isNull);
+    });
+  });
 }

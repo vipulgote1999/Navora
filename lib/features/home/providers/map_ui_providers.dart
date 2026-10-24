@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
@@ -247,3 +251,151 @@ final drivingAvatarProvider =
 /// route` row increments this; [MapsSearchBar] listens and pulls focus.
 /// A nonce (not a bool) so repeat taps re-fire while already focused.
 final searchFieldFocusNonceProvider = StateProvider<int>((ref) => 0);
+
+// ---------------------------------------------------------------------------
+// W3 micro-wins: ruler/measure mode (OM Ruler parity) and last-viewport
+// persistence (MAP-007). Both are provider + prefs state only: no position
+// listener, no route/follow camera writes (audit §6.13).
+// ---------------------------------------------------------------------------
+
+/// Reads providers from either a WidgetRef or a ProviderContainer.
+typedef MapUiReader = T Function<T>(ProviderListenable<T>);
+
+/// Measure/ruler mode. Off by default; enabled from the trip drawer.
+final rulerModeProvider = StateProvider<bool>((ref) => false);
+
+/// Tapped ruler points: 0 = idle, 1 = point A set, 2 = A+B measured.
+final rulerPointsProvider = StateProvider<List<LatLng>>((ref) => const []);
+
+/// Enables/disables ruler mode. Disabling always clears the points.
+void setRulerMode(MapUiReader read, bool enabled) {
+  read(rulerModeProvider.notifier).state = enabled;
+  if (!enabled) read(rulerPointsProvider.notifier).state = const [];
+}
+
+/// Drawer entry toggle.
+void toggleRulerMode(MapUiReader read) =>
+    setRulerMode(read, !read(rulerModeProvider));
+
+/// A map tap in ruler mode: sets A, then B, then restarts a new A.
+/// Taps outside ruler mode are ignored (no accidental measurements).
+void rulerMapTap(MapUiReader read, LatLng at) {
+  if (!read(rulerModeProvider)) return;
+  final points = read(rulerPointsProvider);
+  read(rulerPointsProvider.notifier).state =
+      points.length >= 2 ? <LatLng>[at] : <LatLng>[...points, at];
+}
+
+/// Clears the measured points but keeps ruler mode on (Clear action).
+void clearRuler(MapUiReader read) {
+  read(rulerPointsProvider.notifier).state = const [];
+}
+
+/// Prefs key for the last camera viewport (MAP-007).
+const lastViewportPrefsKey = 'navora_last_viewport';
+
+/// Zoom range restored from prefs (MapLibre camera bounds).
+const double minPersistedZoom = 3;
+const double maxPersistedZoom = 20;
+
+/// Debounce between a camera-idle event and the prefs write, so a fling only
+/// persists once the camera settles.
+const Duration viewportSaveDebounce = Duration(milliseconds: 600);
+
+/// Last restored viewport, null until [loadLastViewport] finds a valid value.
+/// [ConvoyMap] uses it for the initial camera and restores it once, never
+/// fighting guidance or follow-me.
+final lastViewportProvider = StateProvider<MapViewport?>((ref) => null);
+
+/// Encodes a viewport for prefs.
+String encodeLastViewport(MapViewport viewport) {
+  return jsonEncode({
+    'lat': viewport.center.latitude,
+    'lng': viewport.center.longitude,
+    'zoom': viewport.zoom,
+  });
+}
+
+/// Decodes a persisted viewport.
+///
+/// Corrupt JSON, wrong types, non-finite numbers or out-of-range coordinates
+/// return null (callers keep the hardcoded defaults); zoom is clamped to the
+/// usable camera range instead of trusting a stale/hostile value.
+MapViewport? decodeLastViewport(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) return null;
+    final lat = (decoded['lat'] as num?)?.toDouble();
+    final lng = (decoded['lng'] as num?)?.toDouble();
+    final zoom = (decoded['zoom'] as num?)?.toDouble();
+    if (lat == null || lng == null || zoom == null) return null;
+    if (!lat.isFinite || !lng.isFinite || !zoom.isFinite) return null;
+    if (lat < -85 || lat > 85 || lng < -180 || lng > 180) return null;
+    return MapViewport(
+      center: LatLng(lat, lng),
+      zoom: zoom.clamp(minPersistedZoom, maxPersistedZoom),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Persists [viewport] to prefs. Silent on failure (offline/corrupt storage
+/// must never break a camera move).
+Future<void> saveLastViewport(MapViewport viewport) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(lastViewportPrefsKey, encodeLastViewport(viewport));
+  } catch (_) {
+    // Persist failed: the map keeps working, next idle retries.
+  }
+}
+
+/// Hydrates the last viewport from prefs at startup. Missing/corrupt values
+/// keep the hardcoded defaults; never throws.
+Future<void> loadLastViewport(WidgetRef ref) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final restored = decodeLastViewport(prefs.getString(lastViewportPrefsKey));
+    if (restored == null) return;
+    ref.read(lastViewportProvider.notifier).state = restored;
+    // Same value biases search/category queries (W1-2 seam).
+    ref.read(mapViewportProvider.notifier).state = restored;
+  } catch (_) {
+    // Offline/corrupt prefs: defaults stay, never throw.
+  }
+}
+
+/// Debounced camera-idle persistence; one Timer, cancelled on dispose.
+class LastViewportSaver {
+  Timer? _timer;
+  MapViewport? _pending;
+
+  /// True while a debounced write is scheduled (test seam).
+  bool get hasPending => _timer?.isActive ?? false;
+
+  void save(MapViewport viewport) {
+    _pending = viewport;
+    _timer?.cancel();
+    _timer = Timer(viewportSaveDebounce, () {
+      final pending = _pending;
+      _pending = null;
+      if (pending != null) unawaited(saveLastViewport(pending));
+    });
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    _pending = null;
+  }
+}
+
+/// Debounced saver instance (one per container).
+final lastViewportSaverProvider = Provider<LastViewportSaver>((ref) {
+  final saver = LastViewportSaver();
+  ref.onDispose(saver.dispose);
+  return saver;
+});
+
