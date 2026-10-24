@@ -268,9 +268,18 @@ class _TrackRow extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            subtitle: Text(
-              '${formatTrackDistance(track.stats.distanceM)} · '
-              '${formatTrackDuration(track.stats.durationS)} · $date',
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${formatTrackDistance(track.stats.distanceM)} · '
+                  '${formatTrackDuration(track.stats.durationS)} · $date',
+                ),
+                Text(
+                  'Ascent ${formatTrackElevation(track.stats.ascentM)} · '
+                  'Descent ${formatTrackElevation(track.stats.descentM)}',
+                ),
+              ],
             ),
             dense: true,
           ),
@@ -324,6 +333,11 @@ class _TrackRow extends StatelessWidget {
 /// `1.2 km` — honest one-decimal length.
 String formatTrackDistance(double distanceM) =>
     '${(distanceM / 1000).toStringAsFixed(1)} km';
+
+/// `20 m`, or `—` when the track carries no elevation data (honest unknown,
+/// never a fabricated 0).
+String formatTrackElevation(double? meters) =>
+    meters == null ? '—' : '${meters.round()} m';
 
 /// `0:20` (minutes:seconds) — duration of the recorded segment.
 String formatTrackDuration(int durationS) {

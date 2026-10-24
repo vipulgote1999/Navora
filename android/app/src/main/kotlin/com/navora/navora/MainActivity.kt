@@ -2,6 +2,7 @@ package com.navora.navora
 
 import android.content.Intent
 import android.os.Handler
+import android.view.Surface
 import android.os.Looper
 import com.navora.navora.car.CarBridge
 import com.navora.navora.car.CarNavState
@@ -46,6 +47,16 @@ class MainActivity : FlutterActivity() {
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
+
+    // W3 sensor parity: display rotation for the compass azimuth correction
+    // (device-frame heading -> screen-frame heading, OM/OsmAnd parity).
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DISPLAY_CHANNEL)
+      .setMethodCallHandler { call, result ->
+        when (call.method) {
+          "getRotation" -> result.success(displayRotationQuarterTurns())
+          else -> result.notImplemented()
+        }
+      }
 
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CarBridge.METHOD_CHANNEL)
       .setMethodCallHandler { call, result ->
@@ -152,6 +163,20 @@ class MainActivity : FlutterActivity() {
       })
   }
 
+  /**
+   * Display rotation in quarter turns (0=0°, 1=90°, 2=180°, 3=270°) for the
+   * sensor compass correction. Deprecated getDefaultDisplay is the only API
+   * that works across minSdk 24 without a window-insets callback.
+   */
+  @Suppress("DEPRECATION")
+  private fun displayRotationQuarterTurns(): Int =
+    when (windowManager.defaultDisplay.rotation) {
+      Surface.ROTATION_90 -> 1
+      Surface.ROTATION_180 -> 2
+      Surface.ROTATION_270 -> 3
+      else -> 0
+    }
+
   private fun startNavigationService() {
     runCatching {
       startService(
@@ -181,5 +206,8 @@ class MainActivity : FlutterActivity() {
   companion object {
     /** How often a queued car command is handed to Dart (one per poll). */
     const val COMMAND_POLL_INTERVAL_MS = 1000L
+
+    /** Display-rotation channel for the compass correction. */
+    const val DISPLAY_CHANNEL = "navora/display"
   }
 }

@@ -91,6 +91,36 @@ void main() {
     expect(recorder.points, hasLength(2));
   });
 
+  test('records per-point elevation and accumulates ascent/descent', () {
+    recorder.start();
+    recorder.recordPosition(lat: 18.6500, lng: 73.9400, elevationM: 100);
+    clock.advance(const Duration(seconds: 1));
+    recorder.recordPosition(lat: 18.6510, lng: 73.9410, elevationM: 102);
+    clock.advance(const Duration(seconds: 1));
+    recorder.recordPosition(lat: 18.6520, lng: 73.9420, elevationM: 105);
+    clock.advance(const Duration(seconds: 1));
+    recorder.recordPosition(lat: 18.6530, lng: 73.9430, elevationM: 100);
+
+    final track = recorder.stop().track!;
+    expect(track.points.map((point) => point.elevationM),
+        [100.0, 102.0, 105.0, 100.0]);
+    // +2 ignored (below the 3 m noise threshold), +5 ascent, -5 descent.
+    expect(track.stats.ascentM, closeTo(5, 0.5));
+    expect(track.stats.descentM, closeTo(5, 0.5));
+  });
+
+  test('missing elevation keeps ascent/descent unknown, never fabricated', () {
+    recorder.start();
+    recorder.recordPosition(lat: 18.6500, lng: 73.9400, speedMps: 5);
+    clock.advance(const Duration(seconds: 1));
+    recorder.recordPosition(lat: 18.6510, lng: 73.9410, speedMps: 5);
+
+    final track = recorder.stop().track!;
+    expect(track.points.every((point) => point.elevationM == null), isTrue);
+    expect(track.stats.ascentM, isNull);
+    expect(track.stats.descentM, isNull);
+  });
+
   test('notifies listeners on start/sample/pause/stop', () {
     var notifications = 0;
     recorder.addListener(() => notifications++);

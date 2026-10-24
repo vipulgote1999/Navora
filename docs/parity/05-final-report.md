@@ -117,3 +117,18 @@ Built the debug APK from the parity branch and ran it on the running Android emu
 
 `flutter analyze` → No issues; `flutter test` → **754 passed / 0 failed**; emulator Maestro suite → **5/5 passed**; debug APK builds and runs.
 
+
+## 11. Sensor parity (round 4, 2026-10-24)
+
+Goal: use the phone's sensors like Google Maps-class apps instead of GPS only.
+
+Evidence (`docs/parity/07-sensors-re.md`, `.rea/work/sensors/`): Organic Maps/CoMaps use only the rotation vector (TYPE_ROTATION_VECTOR 11 + geomagnetic fallback 20) for compass, with display-rotation correction and calibration prompts; OsmAnd adds raw accel+mag fusion, `GeomagneticField` declination, light/proximity sensors and BLE/ANT+ sensors; **Google Maps was pulled from the AVD** (v11.129.0103) and binary-verified to request accelerometer, magnetometer (raw+uncalibrated), gyroscope (raw+uncalibrated), gravity, linear acceleration, game rotation vector, **pressure**, and proximity, with a JNI hard-brake pipeline, compass calibration dialog and background-location/activity-recognition permissions.
+
+Implemented in Navora (`docs/parity/08-sensors-implementation.md`):
+- sensors_plus 7.1.1 sensor layer; AOSP-equivalent tilt-compensated compass (accel+mag), gyro-assisted smoothing, motion hysteresis;
+- GPS-vs-compass heading arbitration with **learned magnetic declination** (shared blender, sensor-rate stationary heading so the map arrow rotates immediately); display-rotation correction via a new native `navora/display` channel;
+- one-shot compass calibration hint during guidance (Google Maps/OM parity);
+- barometric altitude (GPS-anchored absolute, relative deltas, ascent/descent) feeding **track elevation and GPX `<ele>`**; honest availability/fallbacks for devices without sensors.
+
+Device verification (API 35 emulator): availability line (compass/accel/gyro true, barometer available), sensor-injection changes heading at sensor rate (`compass=0.7 fused=1.0` → `compass=87.1 fused=85.7`), pressure 1013→1000 hPa gives +110 m relative / GPS-anchored absolute altitude, landscape rotation applies the expected ~+90° correction, no crashes. Gates: `flutter analyze` clean, `flutter test` **833 passed**.
+

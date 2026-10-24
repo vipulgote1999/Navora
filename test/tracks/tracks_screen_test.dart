@@ -103,6 +103,35 @@ void main() {
     }
   });
 
+  testWidgets('rows show ascent/descent when elevation exists and honest '
+      'dashes when it does not', (t) async {
+    final withElevation = Track.fromPoints(
+      id: 'elev_a',
+      name: 'Hill Ride',
+      points: [
+        TrackPoint(
+          lat: 18.60,
+          lng: 73.90,
+          elevationM: 540,
+          time: DateTime.utc(2026, 10, 24, 6),
+        ),
+        TrackPoint(
+          lat: 18.61,
+          lng: 73.91,
+          elevationM: 560,
+          time: DateTime.utc(2026, 10, 24, 6, 5),
+        ),
+      ],
+    );
+    await pumpTracks(t, seed: [_track(), withElevation]);
+
+    expect(find.textContaining('Ascent'), findsWidgets);
+    expect(find.textContaining('Descent'), findsWidgets);
+    expect(find.textContaining('20 m'), findsWidgets);
+    // The flat GPS-only track has no fabricated zero: it reads as unknown.
+    expect(find.textContaining('—'), findsWidgets);
+  });
+
   testWidgets('delete removes the track and persists', (t) async {
     final (container, store) = await pumpTracks(t, seed: [_track()]);
     await t.tap(find.bySemanticsLabel('Delete track Morning Ride'));

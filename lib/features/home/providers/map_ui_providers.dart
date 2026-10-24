@@ -40,8 +40,17 @@ final myAccuracyMProvider = StateProvider<double?>((ref) => null);
 
 /// Travel bearing of [myPositionProvider] in degrees (0-360).
 /// Null when unknown or stationary — the heading wedge hides.
-/// Written by [MapFabs], consumed by [ConvoyMap].
+/// Written by the tracking pipeline (GPS course when moving, fused compass
+/// heading when stationary — sensor parity 2026-10-24), consumed by
+/// [ConvoyMap].
 final myHeadingDegProvider = StateProvider<double?>((ref) => null);
+
+/// Latest GPS-reported altitude in metres (WGS84 ellipsoid, as Android
+/// reports it), or null before the first fix with a usable altitude.
+/// Written by the tracking pipeline; the barometer controller uses it as the
+/// absolute baseline for pressure-derived relative altitude (no fabricated
+/// altitude when GPS has none).
+final myGpsAltitudeMProvider = StateProvider<double?>((ref) => null);
 
 /// Nearby OSM places for the current viewport. Refreshed on map idle
 /// (zoom-gated, debounced, distance-gated by [ConvoyMap]); empty when

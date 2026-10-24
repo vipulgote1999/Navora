@@ -7,6 +7,10 @@ import 'package:navora/features/home/providers/map_ui_providers.dart';
 import 'package:navora/features/home/tracking/fix_throttle.dart';
 import 'package:navora/features/navigation/drive_camera.dart'
     show courseMadeGood;
+import 'package:navora/features/sensors/compass_controller.dart';
+import 'package:navora/features/sensors/compass_fusion.dart';
+import 'package:navora/features/sensors/sensor_models.dart';
+import 'package:navora/features/sensors/sensor_providers.dart';
 
 /// Throttled live-GPS writer owned by [MapShell] lifecycle.
 ///
@@ -28,6 +32,17 @@ class TrackingController {
   Position? _lastFix;
   DateTime? _lastTime;
 
+  /// Compass sensor controller started/stopped with the GPS stream (same
+  /// Explore + resumed gate, audit §6.13).
+  CompassController? _compass;
+
+  /// GPS-vs-compass blend state (learns the magnetic declination).
+  ///
+  /// Resolved from [headingBlenderProvider] so the sensor sink shares the same
+  /// learned offset: the sink publishes a fused heading at sensor rate while
+  /// stationary, and the fix-time blend here owns the moving case.
+  HeadingBlender? _blender;
+
   bool get isTracking => _sub != null;
 
   Future<bool> start(WidgetRef ref, {bool interactive = false}) async {
@@ -44,6 +59,9 @@ class TrackingController {
           permission == LocationPermission.deniedForever) {
         return false;
       }
+      // Sensors share the tracking lifecycle: compass/motion only run while
+      // the map is the active surface, so no background sensor drain.
+      _startCompass(ref);
       const settings = LocationSettings(
         accuracy: LocationAccuracy.high,
         distanceFilter: 15,
@@ -88,19 +106,48 @@ class TrackingController {
     ref.read(myPositionProvider.notifier).state = fix;
     ref.read(myAccuracyMProvider.notifier).state =
         pos.accuracy > 0 ? pos.accuracy : null;
-    // Device heading while moving; course-made-good fallback when the
-    // device reports none but displacement shows real motion; else null
-    // so the camera holds bearing (Google Maps behaviour).
+    // GPS altitude for later barometer baselines. Sane-range filtered: an
+    // impossible sentinel value is published as unknown, never fabricated.
+    ref.read(myGpsAltitudeMProvider.notifier).state =
+        gpsAltitudeM(pos.altitude);
+    // Fused heading: the GPS course (true north) wins while moving; the fused
+    // compass (+ learned declination) wins while stationary/slow so the map's
+    // blue arrow/chevron keeps pointing where the device faces when stopped.
+    // The chevron reads myHeadingDegProvider — no map-side change needed.
     final lastLatLng = last == null
         ? null
         : LatLng(last.latitude, last.longitude);
-    ref.read(myHeadingDegProvider.notifier).state = pos.speed > 1
-        ? pos.heading
-        : courseMadeGood(lastLatLng, fix);
+    _blender ??= ref.read(headingBlenderProvider);
+    final blended = resolveHeadingForFix(
+      blender: _blender!,
+      speedMps: pos.speed,
+      gpsHeadingDeg: pos.heading,
+      compassReading: ref.read(compassReadingProvider),
+      motionState: ref.read(motionStateProvider),
+      lastFix: lastLatLng,
+      fix: fix,
+    );
+    ref.read(myHeadingDegProvider.notifier).state = blended.headingDeg;
+    // DEBUG-only, change-throttled: one [Navora:sensors] line for emulator
+    // verification via 'adb logcat | grep Navora:sensors'.
+    ref.read(sensorDebugLoggerProvider).update(fusedDeg: blended.headingDeg);
     // Same rule for speed: the drive camera holds zoom and the speed
     // badge hides while stopped (Google Maps behaviour).
     ref.read(mySpeedMpsProvider.notifier).state =
         pos.speed > 1 ? pos.speed : null;
+  }
+
+  /// Starts the compass sensor controller alongside GPS tracking (idempotent,
+  /// never throws: a missing plugin/sensor only flips availability flags).
+  void _startCompass(WidgetRef ref) {
+    if (_compass != null) return;
+    try {
+      final controller = ref.read(compassControllerProvider);
+      _compass = controller;
+      controller.start();
+    } catch (_) {
+      _compass = null;
+    }
   }
 
   Future<void> stop() async {
@@ -108,5 +155,54 @@ class TrackingController {
     _sub = null;
     _lastFix = null;
     _lastTime = null;
+    _blender?.reset();
+    _blender = null;
+    final compass = _compass;
+    _compass = null;
+    if (compass != null) {
+      await compass.stop();
+    }
   }
+}
+
+/// Sane-range filter for GPS altitude (metres).
+///
+/// Geolocator always returns a number, but values outside this range are
+/// unknown/sentinel values — they are NOT published as an altitude (no
+/// fabricated elevation data). [-1000, 9000] m covers the Dead Sea shore to
+/// the Everest summit.
+double? gpsAltitudeM(double? altitudeM) {
+  if (altitudeM == null || !altitudeM.isFinite) return null;
+  if (altitudeM < -1000 || altitudeM > 9000) return null;
+  return altitudeM;
+}
+
+/// Heading for one accepted GPS fix: GPS course vs fused compass.
+///
+/// Pure decision used by [TrackingController._onFix] (testable without the
+/// geolocator plugin). The GPS course from the fix is trusted at real speed;
+/// the displacement-derived course-made-good is a hint at slow/no-GPS-heading
+/// speeds, and the blender lets the fused compass win when stopped.
+HeadingBlendResult resolveHeadingForFix({
+  required HeadingBlender blender,
+  required double speedMps,
+  required double? gpsHeadingDeg,
+  required CompassReading? compassReading,
+  required MotionState motionState,
+  required LatLng? lastFix,
+  required LatLng fix,
+}) {
+  final speed = speedMps.isFinite ? speedMps : 0.0;
+  double? gpsCourse;
+  if (speed > 1 && gpsHeadingDeg != null && gpsHeadingDeg.isFinite) {
+    gpsCourse = gpsHeadingDeg;
+  } else {
+    gpsCourse = courseMadeGood(lastFix, fix);
+  }
+  return blender.update(
+    sensorMagHeadingDeg: compassReading?.headingDeg,
+    gpsCourseTrueDeg: gpsCourse,
+    speedMps: speed,
+    motion: motionState,
+  );
 }

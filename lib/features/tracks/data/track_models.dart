@@ -1,4 +1,5 @@
 import 'package:latlong2/latlong.dart';
+import 'package:navora/features/sensors/barometer.dart';
 
 /// One point of a recorded or imported track.
 ///
@@ -48,11 +49,20 @@ class TrackStats {
   final double avgSpeedMps;
   final double maxSpeedMps;
 
+  /// Total climb (metres) from consecutive elevation samples, or null when
+  /// the track has no elevation data (GPS-only: honest unknown, never 0).
+  final double? ascentM;
+
+  /// Total descent (metres), same honesty rule as [ascentM].
+  final double? descentM;
+
   const TrackStats({
     required this.distanceM,
     required this.durationS,
     required this.avgSpeedMps,
     required this.maxSpeedMps,
+    this.ascentM,
+    this.descentM,
   });
 
   static const TrackStats empty = TrackStats(
@@ -67,6 +77,8 @@ class TrackStats {
         'durationS': durationS,
         'avgSpeedMps': avgSpeedMps,
         'maxSpeedMps': maxSpeedMps,
+        if (ascentM != null) 'ascentM': ascentM,
+        if (descentM != null) 'descentM': descentM,
       };
 
   factory TrackStats.fromMap(Map<String, dynamic> map) => TrackStats(
@@ -74,6 +86,8 @@ class TrackStats {
         durationS: (map['durationS'] as num?)?.toInt() ?? 0,
         avgSpeedMps: (map['avgSpeedMps'] as num?)?.toDouble() ?? 0,
         maxSpeedMps: (map['maxSpeedMps'] as num?)?.toDouble() ?? 0,
+        ascentM: (map['ascentM'] as num?)?.toDouble(),
+        descentM: (map['descentM'] as num?)?.toDouble(),
       );
 }
 
@@ -153,7 +167,10 @@ class Track {
 /// Distance/duration/average/max speed for [points].
 ///
 /// Pure: imports (no timestamps) still get distance; duration is 0 when times
-/// are missing — never invented.
+/// are missing — never invented. Ascent/descent use the consecutive elevation
+/// samples that exist (GPX imports, GPS+barometer recordings) with the shared
+/// [elevationNoiseThresholdM] noise gate; with fewer than two elevation
+/// samples both stay null (unknown, not zero).
 TrackStats computeTrackStats(List<TrackPoint> points) {
   if (points.length < 2) return TrackStats.empty;
   const distance = Distance();
@@ -176,10 +193,36 @@ TrackStats computeTrackStats(List<TrackPoint> points) {
   if (first != null && last != null && last.isAfter(first)) {
     durationS = last.difference(first).inSeconds;
   }
+
+  var ascent = 0.0;
+  var descent = 0.0;
+  double? reference;
+  var elevationSamples = 0;
+  for (final point in points) {
+    final elevation = point.elevationM;
+    if (elevation == null || !elevation.isFinite) continue;
+    elevationSamples++;
+    if (reference == null) {
+      reference = elevation;
+      continue;
+    }
+    final delta = elevation - reference;
+    if (delta >= elevationNoiseThresholdM) {
+      ascent += delta;
+      reference = elevation;
+    } else if (delta <= -elevationNoiseThresholdM) {
+      descent += -delta;
+      reference = elevation;
+    }
+  }
+
   return TrackStats(
     distanceM: meters,
     durationS: durationS,
     avgSpeedMps: durationS > 0 ? meters / durationS : 0,
     maxSpeedMps: maxSpeed,
+    // One elevation sample is not a profile: keep it unknown.
+    ascentM: elevationSamples < 2 ? null : ascent,
+    descentM: elevationSamples < 2 ? null : descent,
   );
 }

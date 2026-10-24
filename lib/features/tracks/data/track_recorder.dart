@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:navora/features/sensors/barometer.dart';
 import 'package:navora/features/tracks/data/track_models.dart';
 
 /// Result of [TrackRecorder.stop].
@@ -51,6 +52,13 @@ class TrackRecorder extends ChangeNotifier {
   int _activeMs = 0;
   double _maxSpeedMps = 0;
 
+  /// Elevation profile state: reference for the noise gate, running gain/loss
+  /// and whether any elevation was ever supplied (null stats when not).
+  double? _elevationReferenceM;
+  double _ascentM = 0;
+  double _descentM = 0;
+  bool _hasElevation = false;
+
   bool get isRecording => _recording;
   bool get isPaused => _paused;
   bool get isActive => _recording && !_paused;
@@ -69,6 +77,8 @@ class TrackRecorder extends ChangeNotifier {
       durationS: seconds,
       avgSpeedMps: seconds > 0 ? _distanceM / seconds : 0,
       maxSpeedMps: _maxSpeedMps,
+      ascentM: _hasElevation ? _ascentM : null,
+      descentM: _hasElevation ? _descentM : null,
     );
   }
 
@@ -137,6 +147,24 @@ class TrackRecorder extends ChangeNotifier {
     }
     _segmentAnchor = at;
     if (speedMps != null && speedMps > _maxSpeedMps) _maxSpeedMps = speedMps;
+    // Elevation profile (barometer absolute altitude / GPS altitude): only
+    // when supplied. Null keeps ascent/descent unknown — never fabricated.
+    if (elevationM != null && elevationM.isFinite) {
+      _hasElevation = true;
+      final reference = _elevationReferenceM;
+      if (reference == null) {
+        _elevationReferenceM = elevationM;
+      } else {
+        final delta = elevationM - reference;
+        if (delta >= elevationNoiseThresholdM) {
+          _ascentM += delta;
+          _elevationReferenceM = elevationM;
+        } else if (delta <= -elevationNoiseThresholdM) {
+          _descentM += -delta;
+          _elevationReferenceM = elevationM;
+        }
+      }
+    }
     _points.add(
       TrackPoint(
         lat: lat,
@@ -184,6 +212,10 @@ class TrackRecorder extends ChangeNotifier {
     _distanceM = 0;
     _activeMs = 0;
     _maxSpeedMps = 0;
+    _elevationReferenceM = null;
+    _ascentM = 0;
+    _descentM = 0;
+    _hasElevation = false;
   }
 
   static String _dateLabel(DateTime at) {

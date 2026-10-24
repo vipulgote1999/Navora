@@ -86,6 +86,38 @@ void main() {
     expect(await store.exportGpx('missing'), isNull);
   });
 
+  test('elevation and ascent/descent round-trip through storage', () async {
+    final withElevation = Track.fromPoints(
+      id: 'elev',
+      name: 'Hill Ride',
+      points: [
+        TrackPoint(
+          lat: 18.60,
+          lng: 73.90,
+          elevationM: 540,
+          time: DateTime.utc(2026, 10, 24, 6),
+        ),
+        TrackPoint(
+          lat: 18.61,
+          lng: 73.91,
+          elevationM: 560,
+          time: DateTime.utc(2026, 10, 24, 6, 5),
+        ),
+        TrackPoint(
+          lat: 18.62,
+          lng: 73.92,
+          elevationM: 550,
+          time: DateTime.utc(2026, 10, 24, 6, 10),
+        ),
+      ],
+    );
+    await TrackStore().save([withElevation]);
+    final loaded = (await TrackStore().load()).single;
+    expect(loaded.points.first.elevationM, 540);
+    expect(loaded.stats.ascentM, greaterThan(0));
+    expect(loaded.stats.descentM, greaterThan(0));
+  });
+
   test('points, stats and tripId round-trip through storage', () async {
     final original = _track('a', tripId: 'trip_1');
     await TrackStore().save([original]);

@@ -23,6 +23,11 @@ import 'package:navora/features/home/widgets/trip_vibe_sheet.dart';
 import 'package:navora/features/navigation/ruler.dart';
 import 'package:navora/features/navigation/route_providers.dart';
 import 'package:navora/features/navigation/voice/voice_guidance_host.dart';
+import 'package:navora/features/sensors/barometer_controller.dart';
+import 'package:navora/features/sensors/compass_controller.dart';
+import 'package:navora/features/sensors/compass_fusion.dart'
+    show shouldPromptCompassCalibration;
+import 'package:navora/features/sensors/sensor_providers.dart';
 import 'package:navora/features/tracks/data/track_recorder.dart';
 import 'package:navora/features/tracks/providers/track_providers.dart';
 import 'package:navora/features/tracks/ui/track_record_chip.dart';
@@ -60,6 +65,15 @@ class _MapShellState extends ConsumerState<MapShell>
   TrackRecorder? _recorder;
   ProviderSubscription<LatLng?>? _posSub;
 
+  /// W3 sensor parity: barometer subscription owned by this shell surface.
+  BarometerController? _barometer;
+
+  /// Compass-calibration hint: once per app session, only while guiding
+  /// (Google Maps / Organic Maps parity; RE report 07-sensors-re.md).
+  ProviderSubscription<bool>? _navModeSub;
+  ProviderSubscription<bool>? _calibrationSub;
+  bool _calibrationPrompted = false;
+
   /// One-shot startup centering guard (feat). See [_startupLocation].
   bool _startupLocated = false;
 
@@ -71,6 +85,17 @@ class _MapShellState extends ConsumerState<MapShell>
     _navSub = ref.listenManual<int>(navIndexProvider, (prev, next) {
       _syncTracking();
     });
+    // Compass calibration: prompt once per session when guidance starts (or
+    // when accuracy degrades mid-guidance) — never blocks, never repeats.
+    _navModeSub = ref.listenManual<bool>(navigatingProvider, (prev, next) {
+      if (next) _maybePromptCompassCalibration();
+    });
+    _calibrationSub =
+        ref.listenManual<bool>(compassNeedsCalibrationProvider, (prev, next) {
+      if (next) _maybePromptCompassCalibration();
+    });
+    // W3 sensor parity: sync the display rotation used by the compass math.
+    unawaited(_syncDisplayRotation());
     _syncTracking();
     // W2-1: mirror the existing fix pipeline into the recorder and the map
     // overlay. Recording is independent of guidance (audit §6.9).
@@ -85,8 +110,17 @@ class _MapShellState extends ConsumerState<MapShell>
         lat: next.latitude,
         lng: next.longitude,
         speedMps: ref.read(mySpeedMpsProvider),
+        // Absolute barometric altitude when a GPS baseline exists; null keeps
+        // the point's elevation honest (no fabricated elevation).
+        elevationM: ref.read(myAltitudeMProvider),
       );
     });
+    // W3 sensor parity: barometer lifecycle next to tracking/recording.
+    // Writes only sensor providers; a device without a barometer degrades to
+    // availability=false with no writes and no throw.
+    final barometer = ref.read(barometerControllerProvider);
+    _barometer = barometer;
+    barometer.start(ProviderScope.containerOf(context, listen: false));
     // One-shot hydrate of saved trip ids; failures stay in-memory only.
     unawaited(loadSavedTripIds(ref));
     // One-shot hydrate of the saved map style; same silent fallback.
@@ -122,6 +156,44 @@ class _MapShellState extends ConsumerState<MapShell>
     await _tracker.start(ref);
     if (!mounted) return;
     ref.read(mapFollowModeProvider.notifier).state = FollowMode.me;
+  }
+
+  /// One-shot, non-blocking calibration hint (Google Maps / Organic Maps
+  /// parity): only while guiding, only once per session, only when the
+  /// magnetometer actually reports low/unreliable accuracy.
+  void _maybePromptCompassCalibration() {
+    if (!mounted) return;
+    if (!shouldPromptCompassCalibration(
+      navigating: ref.read(navigatingProvider),
+      needsCalibration: ref.read(compassNeedsCalibrationProvider),
+      alreadyPrompted: _calibrationPrompted,
+    )) {
+      return;
+    }
+    _calibrationPrompted = true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Compass needs calibration — move the phone in a figure-8',
+        ),
+        duration: Duration(seconds: 6),
+      ),
+    );
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    unawaited(_syncDisplayRotation());
+  }
+
+  /// Reads the platform display rotation and stores it for the compass
+  /// correction (never throws; channel-less platforms stay at 0/portrait).
+  Future<void> _syncDisplayRotation() async {
+    final turns = await ref.read(displayRotationChannelProvider).readQuarterTurns();
+    if (!mounted) return;
+    if (ref.read(displayRotationQuarterTurnsProvider) == turns) return;
+    ref.read(displayRotationQuarterTurnsProvider.notifier).state = turns;
   }
 
   @override
@@ -184,8 +256,11 @@ class _MapShellState extends ConsumerState<MapShell>
   @override
   void dispose() {
     _navSub?.close();
+    _navModeSub?.close();
+    _calibrationSub?.close();
     _posSub?.close();
     _recorder?.removeListener(_syncTrackOverlay);
+    _barometer?.stop();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_tracker.stop());
     _sheetController.dispose();
@@ -200,7 +275,6 @@ class _MapShellState extends ConsumerState<MapShell>
     // hides the bottom tab bar while guiding so the ETA sheet owns the
     // bottom edge — otherwise the sheet buttons get cut off behind tabs.
     final navigating = ref.watch(navigatingProvider);
-
     return Scaffold(
       drawer: const TripDrawer(),
       // Google Maps: no Explore/You/Contribute tabs during guidance.
