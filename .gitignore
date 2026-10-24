@@ -49,3 +49,6 @@ app.*.map.json
 
 # Git worktrees (isolated workspaces)
 .worktrees/
+
+# Reverse-engineering workspace (APKs, decompiled output, evidence dumps)
+.rea/
