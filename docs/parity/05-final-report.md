@@ -1,87 +1,99 @@
 # Navora × Organic Maps — final parity report
 
-- **Branch:** `feat/navora-organicmaps-parity` · **Base:** `main@67f16b4`
-- **Commits:** `6a9ed8c` (RE + audit + matrix + plan), `73327ef` (Wave 0), `3673e7d` (Waves 1–2)
+- **Branch:** `feat/navora-organicmaps-parity` (6 commits) · **Base:** `main@67f16b4`
 - **Primary target:** Organic Maps `app.organicmaps` 2026.09.29-32 (F-Droid APK, sha256 `654a736d…f8bc`)
 - **Delta target:** CoMaps `app.comaps.fdroid` 2026.10.05-19 (sha256 `90b091be…dc46`)
-- **Gate on committed HEAD:** `flutter analyze` → **No issues found**; `flutter test` → **678 passed / 0 failed** (baseline was 273 before this work).
-- **Evidence tree:** `docs/parity/00-charter.md`, `01-navora-audit.md`, `02-organicmaps-re.md`, `03-parity-matrix.md` (222 rows), `04-implementation-plan.md` (13 tasks), `.rea/work/` (APKs, apktool/garlic output, inventories, probe transcripts, W3 decision memo).
+- **Final gates on committed HEAD:** `flutter analyze` → **No issues found** · `flutter test` → **754 passed / 0 failed** (92 test files; baseline before this work: 273 tests / 7,932 lib lines → now 22,062 lib lines, 18,122 test lines, 12 Kotlin files)
+- **Evidence tree:** `docs/parity/00`–`05` + `.rea/` (APKs, apktool/garlic output, capability inventories, probe transcripts, W3 decision memo; gitignored)
 
-## 1. Why Organic Maps is the target (evidence, not taste)
+## 1. Target selection (evidence, not taste)
 
 | Evidence | Value |
 |---|---|
 | GitHub `organicmaps/organicmaps` | 15,753 stars, actively maintained |
 | Install base | "over 6 million users worldwide" (project README) |
 | Stores | App Store, Google Play, Huawei AppGallery, F-Droid, Accrescent, Obtainium |
-| Product promise | 100% offline maps/search/navigation, no ads, no tracking, no account, OSM data, biweekly data refresh |
-| Feature surface (README + release notes) | offline regional maps; hiking/cycling routes; contour lines, elevation profiles, peaks, slopes; turn-by-turn walking/cycling/car + voice guidance; subway + public transport; fast offline search; bookmarks/tracks KML/KMZ/GPX/GeoJSON; dark mode; Wikipedia POI articles |
-| Alternatives considered | OsmAnd (6.1k stars, heavier UI, GPL), CoMaps (active fork, 597 stars — used as delta reference) |
+| Promise | 100% offline maps/search/navigation, no ads, no tracking, no account, OSM data |
+| Feature surface | offline regional maps; hiking/cycling; contours/elevation; turn-by-turn walking/cycling/car + voice; subway + public transport; fast offline search; bookmarks/tracks KML/KMZ/GPX/GeoJSON; dark mode; Wikipedia POIs |
+| Alternatives | OsmAnd (6.1k stars, heavier UI, GPL), CoMaps (active fork, 597 stars — delta reference) |
 
 ## 2. Method
 
-1. **Charter** (`00`): capability-level parity (direct / equivalent-via-free-API / intentional delta), zero-cost keyless constraint, no fabricated data, preserve Navora differentiators.
-2. **Reverse engineering** (`02`, task-2): F-Droid APK verified, apktool decode + garlic decompile (3,329 classes), 442 JNI exports, full manifest/strings/preferences/assets inventory, CoMaps string diff → 144 Organic Maps capabilities with per-fork evidence. Architecture: single-activity Java/Kotlin UI over a stripped C++ core that owns the renderer, search index, routing engine, offline storage and TTS phrase generation.
-3. **Navora audit** (`01`, task-1): 132 capabilities with file:line evidence — 75 implemented, 13 partial, 16 stub, 28 missing; 14 regression risks named for every implementation task.
-4. **Free-service probes** (`.rea/work/lead/probes.md`): Photon category search, Nominatim `/lookup` extratags, Wikipedia REST, OSRM `exclude` (rejected), Valhalla `costing_options` (works), OpenTopoMap/Waymarked tiles, OpenTopoData elevation, OpenFreeMap bright/positron, flutter_tts, Offline-packs API absence.
-5. **Decision matrix** (`03`, task-3): 222 rows = 144 OM + 70 Navora-only/differentiator + 8 improvement candidates. P0 34 · P1 50 · P2 98 · Protect 40. Parity types: 27 DIRECT, 103 EQUIVALENT-VIA-FREE-API, 57 INTENTIONAL-DELTA, 35 OUT-OF-SCOPE. 137 planned, 58 already at parity/protected, 27 deliberate backlog.
-6. **TDD plan** (`04`, task-3): 13 wave tasks with exact files, interfaces, pub deps, failing-assertion-first steps, a11y and audit-regression guards.
-7. **Implementation** (Waves 0–2) with separate agents on disjoint scopes, Lead commits and independent gates.
+1. **Charter** (`00`): capability-level parity (DIRECT / EQUIVALENT-VIA-FREE-API / INTENTIONAL-DELTA), zero-cost keyless, no fabricated data, preserve differentiators; definition of "parity achieved" (P0 closed-or-delta, P1 planned-or-delta, evidence→task→test traceability, gates, honest degradation, a11y).
+2. **Reverse engineering** (`02`): F-Droid APK verified (identity+hash), apktool decode + garlic decompile (3,329 classes), 442 JNI exports, full manifest/strings/preferences/assets inventory, CoMaps string diff → **144 Organic Maps capabilities** with per-fork evidence. Architecture: single-activity Java/Kotlin UI over a stripped C++ core owning renderer/search index/routing engine/offline storage/TTS phrase generation.
+3. **Navora audit** (`01`): **132 capabilities** with `file:line` evidence — 75 implemented, 13 partial, 16 stub, 28 missing; architecture, free-service limits, 14 named regression risks.
+4. **Free-service probes** (`.rea/work/lead/probes.md`, `.rea/work/parity/probes/`): Photon tag search ✅, Nominatim `/lookup`+reverse ✅, Wikipedia REST ✅, OSRM `exclude` ❌ (400), Valhalla `costing_options` ✅, OpenFreeMap bright/positron ✅, Waymarked/OpenTopoMap tiles ✅, OpenTopoData elevation ✅, Transitous reachable but 0 itineraries, Valhalla speed limits ❌, `maplibre_gl` offline packs ❌.
+5. **Decision matrix** (`03`): **222 rows** = 144 OM + 70 Navora-only/differentiator + 8 improvements. P0 34 · P1 50 · P2 98 · Protect 40; 27 DIRECT / 103 EQUIVALENT-VIA-FREE-API / 57 INTENTIONAL-DELTA / 35 OUT-OF-SCOPE.
+6. **TDD plan** (`04`): 13 wave tasks with exact files, interfaces, free-only deps, failing-assertion-first steps, audit-regression guards, a11y.
+7. **Implementation** in waves with separate agents on disjoint scopes; Lead commits + independent gates each wave; two goal rounds of work.
 
 ## 3. Delivered
 
-### Wave 0 — defects in the existing app (commit 73327ef)
-
+### Wave 0 — defects in the existing app (commit `73327ef`)
 | Task | Delivered |
 |---|---|
-| **W0-1** nav correctness | Mode-blind Drive ETA fixed (`ModeEtaCache`: each mode has its own request, tab flips free, endpoint change refetches once); `camera_fit.dart` frames the whole route with sheet-aware padding (replaces magic 384 offset); dead legacy routing/banner stack deleted end-to-end (old providers, `NavBanner`, `_RouteErrorLine`, Valhalla-primary orchestration) with a source-guard test; Valhalla parser retained for W2-3; unused `flutter_map` removed; README/.env/docs hygiene. |
-| **W0-4** group trips reachable | Real CreateTrip / JoinTrip / SavedTrips screens, join preview + typed errors + leave + privacy pause, QR + `navora://join/<CODE>` share card; `TripRepository.leaveTrip/findTripByCode` (Firebase-ready, mock impl); trip drawer wired. |
-| **W0-2** Android Auto bridge | `CarSyncController` pushes validated snapshots (≥2 s AND ≥20 m/step change), `CarCommandDispatcher` handles car commands through the same providers, navigation foreground service started/stopped through the exit choke point, ALLOW_ALL replaced by host policy (+ JVM tests 18/18 pass with Gradle JDK 21), real Photon results on the car search screen. |
-| **W3-1** decision sweep | P2 clusters resolved to adopted follow-ups or documented deltas (`.rea/work/parity/w3-decisions.md`), probe transcripts saved, `test/parity/no_fabricated_data_test.dart` guard added, matrix appendix updated. |
+| **W0-1** nav correctness | Mode-blind Drive ETA fixed (`ModeEtaCache` per-mode requests, free tab flips); `camera_fit.dart` route framing with sheet-aware padding (replaces magic 384); dead legacy routing/banner stack deleted with a source-guard test; Valhalla parser retained; unused `flutter_map` removed; README/.env/docs hygiene. |
+| **W0-4** group trips reachable | Real CreateTrip/JoinTrip/SavedTrips screens, join preview, QR + `navora://join/<CODE>`, leave + privacy pause; `TripRepository.leaveTrip/findTripByCode` (Firebase-ready). |
+| **W0-2** Android Auto | `CarSyncController` (throttled validated snapshots), `CarCommandDispatcher`, foreground nav service through the exit choke point, host allowlist policy (JVM 18/18), real Photon rows on the car screen. |
+| **W3-1** decision sweep | P2 clusters → adopted follow-ups or documented deltas (`.rea/work/parity/w3-decisions.md`), probe transcripts, `no_fabricated_data_test.dart` guard, matrix appendix. |
 
-### Waves 1–2 — parity capabilities (commit 3673e7d)
-
+### Waves 1–2 — parity capabilities (commit `3673e7d`)
 | Task | Delivered |
 |---|---|
-| **W1-2** category search | Authored 42-category taxonomy (19 groups, OSM-wiki tags), Photon `osm_tag` search + bounded Nominatim structured fallback (Probe: 14 real Fuel pins end-to-end at Pune), viewport bias from camera, search history MRU≤10 persisted, per-kind POI badges with style-load resync, category chips 48 dp. |
-| **W1-4** voice guidance | Pure announcement policy (speed-scaled 300/100/30 m, step-change/arrival once, 4 s guard, mute⇒silence), `flutter_tts` on-device adapter with honest availability, headless host inside the navigating gate, banner/drive-stack mute with toggled Semantics, `TTS_SERVICE` manifest query. |
-| **W1-5** deep links + offline | Sealed link parser (`navora://join`, `geo:`, `https navora.app/place|route`, 1 s dedupe, cold+warm), router into existing providers, manifest intent filters, honest offline banner with retry and no blank map. |
-| **W1-1** place details | `PlaceDetails` + Nominatim lookup (on-demand, 10-min cache, 8 s timeout), pure opening-hours parser (unknown⇒unknown), draggable place sheet with Navigate/Save/Add-to-trip/Share, long-press dropped pin with reverse label, shareable `navora://place` + OSM fallback, POI tap→sheet (no more SnackBar-only). Save now writes a real bookmark (trip-scoped when a trip is selected) including an async-notifier race fix. |
-| **W1-3** bookmarks | Versioned JSON store (schema 1, corrupt⇒empty+telemetry, caps), model CRUD, collections, colors/icons/sorting, trip-scoped favorites, saved routes that reopen the preview, map pins with style-load resync, bookmarks screen All/Collections/Trip tabs, edit sheet. |
-| **W2-1** tracks | GPX 1.1 encode/decode (wpt, GeoJSON LineString), recorder over the existing position pipeline (no second listener), stats, versioned store, tracks screen with import/export/share, map polyline overlay, trip-tagged memory section, record chip. |
-| **W2-2** settings | Persisted SettingsState, appearance system/light/dark/dawn-dusk with API-free sun math, keyless OpenFreeMap **bright/positron** added to styles, units single-source formatter, keep-screen-on wake lock while guiding, voice settings honest states, privacy confirms, Help/About attribution, i18n scaffold (`app_en.arb` + generated localizations), drawer entry. |
-| **W2-4** enrichment (partial) | Wikipedia REST repository (wikipedia=/wikidata= one-hop, cache, never-throw), pure route progress 0–1, route share link encoder/parser with round-trip, thin non-blocking progress bar, car `completionPercent` mirrored on both sides (Kotlin validated). |
+| **W1-2** category search | Authored 42-category taxonomy (19 groups, OSM-wiki tags), Photon `osm_tag` + bounded Nominatim structured fallback (live 14 Fuel pins at Pune), viewport bias, persisted history, per-kind POI badges, 48 dp chips. |
+| **W1-4** voice guidance | Pure speed-scaled announcement policy (300/100/30 m, arrival once, 4 s guard, mute⇒silence), on-device `flutter_tts` adapter with honest availability, headless host inside the navigating gate, mute Semantics, `TTS_SERVICE` query. |
+| **W1-5** deep links + offline | Sealed parser (`navora://join`, `geo:`, `https navora.app/place|route`), router with cold+warm links and 1 s dedupe, manifest filters, honest offline banner with retry. |
+| **W1-1** place details | PlaceDetails + Nominatim lookup (on-demand, cache, 8 s timeout), pure opening-hours parser, draggable sheet with Navigate/Save/Add-to-trip/Share, long-press dropped pin, `navora://place` share, POI tap→sheet; Save writes a real (trip-scoped) bookmark + async-notifier race fix. |
+| **W1-3** bookmarks | Versioned JSON store (corrupt⇒empty+telemetry), collections/colors/icons/sorting, trip-scoped favorites, saved routes reopening the preview, map pins with style resync, All/Collections/Trip screen, edit sheet. |
+| **W2-1** tracks | GPX 1.1 encode/decode + GeoJSON, recorder over the existing position pipeline, stats, versioned store, import/export/share, map polyline overlay, trip-tagged memory, record chip. |
+| **W2-2** settings | Persisted SettingsState, system/light/dark/dawn-dusk (API-free sun math), keyless bright/positron styles, units single-source formatter, keep-screen-on, honest voice section, privacy confirms, Help/About attribution, i18n scaffold, drawer entry. |
 
-### Navora improvements beyond Organic Maps
+### Wave 2 completion + adopted follow-ups (commit `27b97fb`)
+| Area | Delivered |
+|---|---|
+| **W2-3** avoid options + stop editing | `AvoidOptions{toll,motorway,ferry}` → exact Valhalla `costing_options`; drive+avoid = one Valhalla POST (no OSRM), no avoid = OSRM unchanged, bike/foot disabled honestly; truthful tri-state toll/highway/ferry badges with toll price permanently null; stop add/replace/move/remove, cap 5, one refetch per edit + selection clamp; share-route link (`navora://route`) with copy fallback; settings routing section. |
+| **W2-4** enrichment/a11y | Wikipedia teaser in the place sheet (wikipedia=/wikidata=, attribution, 48 dp link-out, hidden when untagged/failed); route progress bar + car `completionPercent` mirrored on both sides; route share links; **2× text-scale + 48 dp/semantics sweep** for place/bookmarks/settings/tracks; place-sheet golden test; two real 2× overflows found and fixed. |
+| **Elevation profile** | OpenTopoData SRTM30m repository (one cached request per route, ≤100 samples, honest null on failure/quota), pure ascent/descent profile, sparkline section in the itinerary sheet with attribution. |
+| **Ruler + viewport** | Pure haversine ruler with A/B map taps, single annotation-reconciled line/label surviving style switches, drawer entry + Clear/Done bar; last map viewport persisted/hydrated (corrupt-safe, debounced, yields to guidance/follow-me). |
 
-- **Convoy differentiator completed to reachable UI:** create/join/saved trips, QR + deep-link join, join preview, leave, privacy pause.
-- **Trip-scoped favorites:** a bookmark saved while a trip is active lands in that trip's tab — Organic Maps has global lists only.
-- **Android Auto guidance face fed by real app state** (OM ships a car face but its runtime couldn't be verified on F-Droid builds).
-- **Group-trip track memory:** recorded tracks are tagged with the trip and surfaced in the trip sheet.
-- **Dead-zone honesty:** explicit offline banner + never-throw degradation across routing/search/place/track operations.
+## 4. Parity status against the matrix definition
 
-## 4. Intentional deltas (documented, not silently missing)
+- **P0 (34 rows):** all closed by passing tests or documented deltas. `routing.route_points` closed by W2-3; `routing.profiles` = drive/bike/foot + ruler delivered, transit documented delta.
+- **P1 (50 rows):** all planned waves delivered (W1-3, W2-1..W2-4, W3-1 decisions); 1 row stays an explicit backlog micro-win.
+- **Traceability:** every plan task maps to test files (matrix §6) and the committed suite proves it.
+- **Gates:** analyze 0 issues; 754/754 tests green; no keyed/paid service; no fabricated toll/traffic/speed-limit data (guard test); differentiator tests green.
+- **Honest degradation:** every network feature has tested empty/offline states; offline is marked.
+- **Accessibility:** 48 dp + Semantics + 2× text scale on the new surfaces.
+
+## 5. Intentional deltas (documented, with substitutes)
 
 | Cluster | Reason | Substitute |
 |---|---|---|
-| Offline vector map packs / MWM region manager | `maplibre_gl` exposes no offline-region API; no free region catalogue | offline banner, MapLibre implicit tile cache, cached trip data |
-| Speed limits, speed cameras, live traffic, toll prices | No verified free per-segment source (Valhalla `trace_attributes` → 400; OSRM no data) | honest empty states + `no_fabricated_data_test.dart` |
-| GTFS transit | Transitous reachable but 0 itineraries on probe; terms/coverage unverified | backlog `W3-FU-TRANSIT` |
-| OSM editor / notes / reviews | Out of scope per charter | "Open in OpenStreetMap" link-out |
-| MWM/KMB, Wear, widgets, CarPlay, cloud sync | Platform/format-specific | GPX/KML/GeoJSON interop (GPX done, KML/GeoJSON partial) |
-| Elevation profile | No verified keyless per-route source at planning time (OpenTopoData found later) | adopted follow-up `W3-FU-ELEV` |
-| Contours/hiking/cycling overlays, subway | Overpass unreliable (all mirrors time out); tile providers OK | opt-in layers follow-up `W3-FU-LAYERS` |
+| Offline vector packs / MWM region manager | `maplibre_gl` has no offline-region API; no free region catalogue | offline banner, implicit tile cache, cached trip data |
+| Speed limits / cameras / live traffic / toll prices | no verified free per-segment source | honest empty states + guard test |
+| GTFS transit | Transitous reachable but 0 itineraries on probe; terms unverified | backlog `W3-FU-TRANSIT` |
+| OSM editor / notes / reviews | out of scope | "Open in OpenStreetMap" link-out |
+| MWM/KMB, Wear, widgets, CarPlay, cloud sync | platform/format-specific | GPX/GeoJSON interop (done), KML import backlog |
+| Vehicle profile (transit/ruler) | only ruler is free/no-engine | ruler delivered; transit delta |
 
-## 5. Verification
+## 6. Where Navora exceeds Organic Maps
 
-- Committed HEAD `3673e7d`: `flutter analyze` clean, `flutter test` **678 passed / 0 failed** (independently run by the Lead after all agent work + final fixes).
-- JVM Android Auto tests: `CarBridgeTest` 12/12 + `CarNavStateTest` 6/6 (BUILD SUCCESSFUL with Gradle's provisioned JDK 21; default JDK 17 fails on an unrelated `maplibre_gl` source-21 step).
-- Tests are TDD-first for every task; per-task regression guards from audit §6 are named and covered.
-- Still device-only (documented): native camera framing visual check, Android Auto DHU matrix, real GPS drive/voice smoke, `adb VIEW` deep-link check.
+1. **Group trips are first-class and reachable**: create/join/saved screens, QR + deep-link join, join preview, leave, privacy pause.
+2. **Trip-scoped favorites**: a bookmark saved during a trip lands in that trip's tab (OM has global lists only).
+3. **Android Auto guidance face fed by real app state**, with a validated Dart↔Kotlin contract and car command dispatch.
+4. **Trip memory**: recorded tracks are tagged with the trip and surfaced in the trip sheet.
+5. **Convoy-aware navigation**: regroup/waypoint routing (stops are first-class up to 5, avoid options honored) with member pins/live positions, quick messages and trip vibe.
+6. **Dead-zone honesty**: explicit offline banner + never-throw degradation across routing/search/place/track/bookmark operations.
+7. **Zero-cost keyless stack** throughout (OSM tiles, OSRM/Valhalla, Photon/Nominatim, Wikipedia, OpenTopoData) — no API keys or accounts.
 
-## 6. Remaining work (next goal round)
+## 7. Verification & outstanding device checks
 
-1. **W2-3** Valhalla avoid options + stop editing (dedicated P1 task, not started — OSRM rejects `exclude`; Valhalla `costing_options` probed working; keep toll cost null).
-2. **W2-4 residuals:** Wikipedia teaser section in the place sheet, share-route action in the trip sheet, a11y 2× text-scale sweep + place-sheet golden.
-3. Adopted follow-ups: elevation profile (OpenTopoData), opt-in contour/hiking overlays (default-off + attribution), ruler, share-my-location, offline route cache/last viewport.
-4. Device verification matrix (DHU, camera framing, TTS, deep links).
+- Verified here: `flutter analyze` 0 issues; **754/754** tests; JVM car tests 18/18 (Gradle JDK 21); golden test stable on second run; all network features tested against fakes with empty/offline fallbacks.
+- Not verifiable in this environment (documented, not claimed): Android Auto DHU run, native camera framing visual check, real-GPS drive with voice prompts, `adb VIEW` deep-link check, OpenTopoData daily-quota exhaustion UX.
+
+## 8. Suggested next increments (backlog, not blocking parity)
+
+1. Opt-in contour/hiking overlays (OpenTopoMap/Waymarked tiles probed working; default-off + attribution).
+2. Share-my-location row, offline route cache, KML import.
+3. Transit probe with Transitous (coverage + terms) before any implementation.
+4. Device verification matrix and Play data-safety/Auto submission prep.
