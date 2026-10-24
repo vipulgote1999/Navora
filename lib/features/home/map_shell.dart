@@ -214,6 +214,18 @@ class _MapShellState extends ConsumerState<MapShell>
             // It renders nothing and never rebuilds the map (listeners, not
             // watches), so it adds no per-frame rebuild cost (audit §6.7).
             if (navigating) const VoiceGuidanceHost(),
+            // Device-test fix (2026-10-24): in nav mode the drive FAB rail
+            // shared the top-right corner with the maneuver banner and was
+            // painted over its End (X) button, so the X was visually covered
+            // and untappable (Maestro regression flows failed on device).
+            // Paint the rail first; the banner then wins the overlapping
+            // region and End stays reachable. Controls that do not overlap
+            // still receive taps (a Column only hit-tests its own children).
+            Positioned(
+              right: 12,
+              bottom: navigating ? 320 : 180,
+              child: const MapFabs(),
+            ),
             SafeArea(
               child: Column(
                 children: [
@@ -242,13 +254,6 @@ class _MapShellState extends ConsumerState<MapShell>
                   if (navIndex == 2) const Expanded(child: ContributeOverlay()),
                 ],
               ),
-            ),
-            // Google Maps: controls sit above the ETA card, end side.
-            // In nav mode the sheet is taller (ETA), so lift FABs.
-            Positioned(
-              right: 12,
-              bottom: navigating ? 320 : 180,
-              child: const MapFabs(),
             ),
             // W2-1 track recording control. Independent of guidance: an
             // End/X tap must never silently stop recording (audit §6.9) —

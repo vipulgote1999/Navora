@@ -97,3 +97,23 @@
 2. Share-my-location row, offline route cache, KML import.
 3. Transit probe with Transitous (coverage + terms) before any implementation.
 4. Device verification matrix and Play data-safety/Auto submission prep.
+
+## 9. Device build, deploy and emulator test (2026-10-24, later session)
+
+Built the debug APK from the parity branch and ran it on the running Android emulator (`emulator-5554`, AVD `MedTrail_API35`, Android 15 / API 35, x86_64).
+
+- **Build:** `flutter build apk --debug` with Gradle-provisioned JDK 21 (default JDK 17 fails on an unrelated `maplibre_gl` source-21 step). Two build blockers were found and fixed:
+  1. `file_picker ^8.1.7` compiles its Android plugin against SDK 34, which fails AGP's metadata check against Flutter's compileSdk 36 → upgraded to `file_picker ^13.2.0`; that conflicts with `share_plus 10` (`win32` ranges), so the resolved version is **10.3.10** (compiles against `flutter.compileSdkVersion` = 36, API-compatible with the existing picker call; analyze + all tests green).
+  2. (first attempt only) stale Gradle dependency state — resolved by the upgrade above.
+- **Install/launch:** `adb install -r` succeeded; cold start ~3.0 s; no `FATAL`/`AndroidRuntime` errors; MapLibre vector map renders, geolocator stream starts, connectivity request made, and the app's own debug log shows the map syncing with a live fix (`[Navora:map] sync members=0 live=0 me=true ...`).
+- **Real defect found and fixed on device:** in navigation mode the drive FAB rail shared the top-right corner with the maneuver banner and was painted **over** its End (X) button — the X was visually covered and untappable, so guidance could not be ended from the banner. Fixed by painting the FAB rail before the banner in `map_shell.dart`'s Stack (the banner now wins the overlapping region; non-overlapping FABs still receive taps). Re-run on device confirms the fix.
+- **Maestro journeys on device:** **5/5 passed** after the fix (`smoke_launch`, `smoke_create_trip`, `smoke_join_trip`, `regression_demo_convoy`, `regression_navigate_bhosari`); before the fix the two navigation journeys failed exactly at "tap End navigation → search bar visible".
+- **Deep link on device:** `adb shell am start -a android.intent.action.VIEW -d 'navora://join/TRIP-ABCD'` cold-starts the app into the **Join trip** screen with the code prefilled and an honest "No trip found for TRIP-ABCD." (mock backend) — W1-5 verified end-to-end.
+- **New surfaces on device:** drawer → **Settings** (units/appearance/map style/keep-screen-on/compass/routing options), **Bookmarks**, **Tracks** all open and render.
+- **Screenshots (gitignored evidence):** `.rea/device-test/` — launch, drawer, settings, bookmarks, tracks, deep-link join, plus pre-fix guidance failure.
+- **Still not device-tested (environment limits):** Android Auto head-unit (DHU not installed), audible TTS output, real-GPS drive, native camera-frame visual check.
+
+## 10. Current gates after the device session
+
+`flutter analyze` → No issues; `flutter test` → **754 passed / 0 failed**; emulator Maestro suite → **5/5 passed**; debug APK builds and runs.
+

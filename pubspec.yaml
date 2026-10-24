@@ -61,7 +61,9 @@ dependencies:
   # W2-1 tracks: free MIT XML codec for GPX/GeoJSON round-trips and a free,
   # keyless local file picker for GPX import (no account, no cloud service).
   xml: ^6.5.0
-  file_picker: ^8.1.7
+  # file_picker 13.x compiles against Android SDK 36 (the app's compileSdk);
+  # the 8.x line compiles against SDK 34 and fails the AGP metadata check.
+  file_picker: ^10.3.8
   # W2-2 settings/i18n: Flutter SDK localization delegates + intl formatting
   # (both free, SDK-pinned) and keyless keep-screen-on during guidance.
   flutter_localizations:
