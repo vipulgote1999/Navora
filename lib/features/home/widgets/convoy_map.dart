@@ -9,6 +9,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:navora/features/home/map/camera_fit.dart';
 import 'package:navora/features/home/map/map_tiles.dart';
+import 'package:navora/features/home/map/my_location_indicator.dart';
+import 'package:navora/features/sensors/sensor_models.dart';
+import 'package:navora/features/sensors/sensor_providers.dart';
 import 'package:navora/features/home/places/category_taxonomy.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
 import 'package:navora/features/home/places/place_poi.dart';
@@ -287,6 +290,20 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
   /// Whether the runtime car-avatar image is installed (same lifecycle).
   bool _carImageAdded = false;
 
+  /// Translucent beam fills (outer + core). Fills, not symbol images: MapLibre
+  /// symbols are collision-tested and the beam was hidden by the destination
+  /// pin at the same fix; a fill has no collision and always renders.
+  /// Handles are dropped on every style switch (fill layers die with the style).
+  ml.Fill? _beamFillOuter;
+  ml.Fill? _beamFillInner;
+  String _beamKey = '';
+
+  /// Sensor-rate visual heading for the blue-dot beam/arrow. Distinct from
+  /// [_smooth] (the slower camera heading used while guiding): the beam must
+  /// rotate as fast as the compass sample, not as fast as GPS fixes arrive.
+  double _visualHeading = 0;
+  bool _hasVisualHeading = false;
+
   /// Native line id → route index (alternates, casing, and main line all
   /// map to their route) for tap-to-select via `onLineTapped`.
   final Map<String, int> _lineRoutes = {};
@@ -313,6 +330,9 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
 
   /// Last logged sync signature (change-only evidence logging).
   String _lastSyncSig = '';
+
+  /// Last logged beam decision (debug-only evidence, change-on-only).
+  String _lastBeamSig = '';
 
   /// Smoothed camera heading + last sent target (throttle state).
   double _smooth = 0;
@@ -832,12 +852,37 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
           const {},
         );
       }
-      // Own chevron. Google Maps: while guiding, the blue dot and the
-      // accuracy halo give way to a lone blue navigation arrow; the dot
-      // returns when guidance stops. Skipped keys are reaped below.
+      // Own position. Google Maps' current design: the blue dot carries a
+      // *shining blue beam* that points where the phone faces and whose width
+      // encodes compass accuracy (Google Maps Android redesign; wider beam =
+      // less calibrated). Turn-by-turn guidance swaps dot+beam for the
+      // travel-direction arrow. Skipped keys are reaped below, so hiding is
+      // automatic.
       if (me != null) {
         final guiding = ref.read(navigatingProvider);
-        if (showMyLocationDot(navigating: guiding)) {
+        final compass = ref.read(compassReadingProvider);
+        final compassAccuracy = compass?.accuracy;
+        final dotVisible = showMyLocationDot(navigating: guiding);
+        if (kDebugMode) {
+          final sig = 'show=${showHeadingBeam(navigating: guiding, hasHeading: _hasVisualHeading, compassAvailable: compass != null)}'
+              ' hasHeading=$_hasVisualHeading compass=${compass != null}'
+              ' acc=${compassAccuracy?.name} rot=${_visualHeading.toStringAsFixed(0)}'
+              ' zoom=${_camZoom.toStringAsFixed(1)}';
+          if (sig != _lastBeamSig) {
+            _lastBeamSig = sig;
+            debugPrint('[Navora:beam] $sig');
+          }
+        }
+        if (dotVisible) {
+          if (showHeadingBeam(
+            navigating: guiding,
+            hasHeading: _hasVisualHeading,
+            compassAvailable: compass != null,
+          )) {
+            await _syncBeamFills(c, me, compassAccuracy);
+          } else {
+            await _removeBeamFills(c);
+          }
           keep.add('me-bg');
           await _upsertCircle(
             c,
@@ -851,27 +896,35 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
             ),
           );
         }
-        keep.add('me-arrow');
-        await _upsertSymbol(
-          c,
-          'me-arrow',
-          ml.SymbolOptions(
-            geometry: _mlLatLng(me),
-            // Driving avatar (Task 4 ops menu): car swaps the blue arrow
-            // for the red-car runtime image at a larger size.
-            iconImage: navAvatarImage(
-              avatar: ref.read(drivingAvatarProvider),
-              carAdded: _carImageAdded,
-              arrowAdded: _arrowImageAdded,
+        if (!dotVisible) {
+          // Guidance owns the screen: the travel-direction arrow replaces the
+          // dot + beam, so drop the fills (they are native layers, not reaped
+          // with the symbol keys).
+          await _removeBeamFills(c);
+        }
+        if (guiding) {
+          keep.add('me-arrow');
+          await _upsertSymbol(
+            c,
+            'me-arrow',
+            ml.SymbolOptions(
+              geometry: _mlLatLng(me),
+              // Driving avatar (Task 4 ops menu): car swaps the blue arrow
+              // for the red-car runtime image at a larger size.
+              iconImage: navAvatarImage(
+                avatar: ref.read(drivingAvatarProvider),
+                carAdded: _carImageAdded,
+                arrowAdded: _arrowImageAdded,
+              ),
+              iconSize: navAvatarSize(
+                navigating: guiding,
+                avatar: ref.read(drivingAvatarProvider),
+              ),
+              iconRotate: _visualHeading,
             ),
-            iconSize: navAvatarSize(
-              navigating: guiding,
-              avatar: ref.read(drivingAvatarProvider),
-            ),
-            iconRotate: _smooth,
-          ),
-          const {},
-        );
+            const {},
+          );
+        }
         // GPS accuracy halo, sized from meters-per-pixel. Hidden while
         // guiding with the dot.
         if (showMyLocationDot(navigating: guiding)) {
@@ -1273,6 +1326,61 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     );
   }
 
+  /// Rotates the already-built blue-dot beam / guidance arrow in place.
+  ///
+  /// Cheap targeted updates only: a full [_syncSymbols] at sensor rate would
+  /// rebuild every annotation 10-20 times a second. Falls back to a full sync
+  /// when symbols are missing (first paint), the beam width bucket changed,
+  /// or a symbol must be reaped/shown after a mode change.
+  Future<void> _updateMyLocationVisuals() async {
+    final c = _ml;
+    if (c == null || !_styleLoaded) return;
+    final me = ref.read(myPositionProvider);
+    if (me == null) return;
+    final guiding = ref.read(navigatingProvider);
+    final arrow = _syms['me-arrow'];
+    final compass = ref.read(compassReadingProvider);
+    final wantBeam = showHeadingBeam(
+      navigating: guiding,
+      hasHeading: _hasVisualHeading,
+      compassAvailable: compass != null,
+    );
+    try {
+      if (arrow != null) {
+        await c.updateSymbol(
+          arrow,
+          ml.SymbolOptions(
+            geometry: _mlLatLng(me),
+            iconImage: navAvatarImage(
+              avatar: ref.read(drivingAvatarProvider),
+              carAdded: _carImageAdded,
+              arrowAdded: _arrowImageAdded,
+            ),
+            iconSize: navAvatarSize(
+              navigating: guiding,
+              avatar: ref.read(drivingAvatarProvider),
+            ),
+            iconRotate: _visualHeading,
+          ),
+        );
+      }
+    } catch (_) {
+      // Map detached mid-update: the next full sync reconciles.
+      return;
+    }
+    // The beam is a pair of native fills: move them here at sensor rate (the
+    // fills are created lazily on the first full sync and removed when the
+    // compass/heading/mode no longer allows a beam).
+    if (wantBeam) {
+      await _syncBeamFills(c, me, compass?.accuracy);
+    } else {
+      await _removeBeamFills(c);
+    }
+    final needsFullSync = (guiding && arrow == null) ||
+        (!guiding && arrow != null);
+    if (needsFullSync) unawaited(_syncSymbols());
+  }
+
   /// Installs the runtime nav images once per live style.
   ///
   /// Never throws: on failure the chevron falls back to the sprite's
@@ -1293,6 +1401,100 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       } catch (_) {
         // Offline/teardown: fallback triangle still works.
       }
+    }
+  }
+
+  /// Adds/updates the two translucent beam fills (outer glow + bright core).
+  ///
+  /// Cheap and idempotent: geometry only changes when the heading bucket or
+  /// position changes ([_beamKey]), so sensor-rate heading updates just move
+  /// the same two native fills. Never throws — a detached map is retried on
+  /// the next sync.
+  Future<void> _syncBeamFills(
+    ml.MapLibreMapController c,
+    LatLng me,
+    CompassAccuracy? accuracy,
+  ) async {
+    final sweep = headingBeamSweepDeg(accuracy);
+    // Constant on-screen length (~110 logical px): translate the live
+    // metres-per-pixel at this latitude instead of guessing from the zoom
+    // field, which may lag the camera. Falls back to the zoom heuristic.
+    var lengthM = headingBeamLengthM(_camZoom);
+    try {
+      final mpp = await c.getMetersPerPixelAtLatitude(me.latitude);
+      if (mpp.isFinite && mpp > 0) {
+        lengthM = (mpp * headingBeamLogicalLengthPx).clamp(5.0, 20000.0);
+      }
+    } catch (_) {
+      // Keep the heuristic length.
+    }
+    final key = '${me.latitude.toStringAsFixed(6)},'
+        '${me.longitude.toStringAsFixed(6)},'
+        '${_visualHeading.toStringAsFixed(0)},'
+        '${sweep.toStringAsFixed(0)},'
+        '${lengthM.toStringAsFixed(1)}';
+    if (key == _beamKey && _beamFillOuter != null) return;
+    final outer = headingBeamRing(
+      center: me,
+      headingDeg: _visualHeading,
+      sweepDeg: sweep,
+      lengthM: lengthM,
+    );
+    final inner = headingBeamRing(
+      center: me,
+      headingDeg: _visualHeading,
+      sweepDeg: sweep * 0.46,
+      lengthM: lengthM * 0.98,
+      segments: 10,
+    );
+    List<List<ml.LatLng>> ring(List<LatLng> points) => [
+          [for (final p in points) ml.LatLng(p.latitude, p.longitude)],
+        ];
+    try {
+      if (_beamFillOuter == null) {
+        _beamFillOuter = await c.addFill(ml.FillOptions(
+          geometry: ring(outer),
+          fillColor: '#4285F4',
+          fillOpacity: 0.13,
+        ));
+        _beamFillInner = await c.addFill(ml.FillOptions(
+          geometry: ring(inner),
+          fillColor: '#4285F4',
+          fillOpacity: 0.16,
+        ));
+      } else {
+        await c.updateFill(_beamFillOuter!, ml.FillOptions(
+          geometry: ring(outer),
+          fillColor: '#4285F4',
+          fillOpacity: 0.13,
+        ));
+        await c.updateFill(_beamFillInner!, ml.FillOptions(
+          geometry: ring(inner),
+          fillColor: '#4285F4',
+          fillOpacity: 0.16,
+        ));
+      }
+      _beamKey = key;
+    } catch (_) {
+      // Map detached mid-update: the next sync reconciles.
+      _beamFillOuter = null;
+      _beamFillInner = null;
+      _beamKey = '';
+    }
+  }
+
+  /// Removes the beam fills (guidance mode / no compass / no heading).
+  Future<void> _removeBeamFills(ml.MapLibreMapController c) async {
+    final outer = _beamFillOuter;
+    final inner = _beamFillInner;
+    _beamFillOuter = null;
+    _beamFillInner = null;
+    _beamKey = '';
+    try {
+      if (outer != null) await c.removeFill(outer);
+      if (inner != null) await c.removeFill(inner);
+    } catch (_) {
+      // Style already gone: nothing to clean up.
     }
   }
 
@@ -1417,6 +1619,19 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       if (ref.read(mapFollowModeProvider) != FollowMode.me) return;
       _moveToMeNow();
     });
+    // Sensor-rate heading: rotate the blue-dot beam / guidance arrow as fast
+    // as the compass updates (Google Maps behaviour) without rebuilding the
+    // whole map widget. A full sync is only used when the symbols are missing
+    // or the beam width bucket changed.
+    ref.listen<double?>(myHeadingDegProvider, (_, next) {
+      if (next == null || !next.isFinite) return;
+      _visualHeading = nextVisualHeadingDeg(
+        nextDeg: next,
+        previousDeg: _hasVisualHeading ? _visualHeading : null,
+      );
+      _hasVisualHeading = true;
+      unawaited(_updateMyLocationVisuals());
+    });
     // Position updates: ride the fix while guiding + following (throttled
     // by [shouldUpdateCamera]); outside navigation keep first-fix-only.
     ref.listen<LatLng?>(myPositionProvider, (prev, next) {
@@ -1502,6 +1717,9 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
       _arrowImageAdded = false;
       _carImageAdded = false;
       _poiImagesAdded.clear();
+      _beamFillOuter = null;
+      _beamFillInner = null;
+      _beamKey = '';
       _poiIndex.clear();
       _esriAdded = false;
       setState(() {
@@ -1527,7 +1745,9 @@ class _ConvoyMapState extends ConsumerState<ConvoyMap> {
     ref.watch(poiCategoryFilterProvider);
     // Dropped pin + open place sheet must (re)sync markers on the next frame.
     ref.watch(droppedPinProvider);
-    ref.watch(myHeadingDegProvider);
+    // Heading is NOT watched here: [myHeadingDegProvider] changes at sensor
+    // rate and drives targeted beam/arrow updates in the listener above
+    // instead of a full annotation sync (battery + jank).
     // Route pills + lines must appear as soon as alternates load or the
     // selection changes, even with no GPS movement driving a sync.
     ref.watch(routesProvider);

@@ -132,3 +132,10 @@ Implemented in Navora (`docs/parity/08-sensors-implementation.md`):
 
 Device verification (API 35 emulator): availability line (compass/accel/gyro true, barometer available), sensor-injection changes heading at sensor rate (`compass=0.7 fused=1.0` → `compass=87.1 fused=85.7`), pressure 1013→1000 hPa gives +110 m relative / GPS-anchored absolute altitude, landscape rotation applies the expected ~+90° correction, no crashes. Gates: `flutter analyze` clean, `flutter test` **833 passed**.
 
+## 12. Location beam (Google Maps blue-dot direction beam) — 2026-10-25
+
+Google Maps replaced the blue-dot arrow with a **shining blue beam** whose width encodes compass accuracy (Google announcement + Geoawesome + Google Support calibration thread; see `docs/parity/09-location-beam.md`). Navora previously rotated the arrow only when a GPS fix arrived, so standing still it did not follow the phone.
+
+Implemented: a translucent two-layer **fill beam** anchored at the fix, rotated at **sensor rate** from the fused compass heading, with width by compass accuracy (34°/56°/82°/100°), constant ~110 logical-px length, hidden in guidance (travel arrow instead) and on devices without a compass. Fills were used instead of a symbol image because MapLibre symbols are collision-tested — the beam was hidden by the destination pin at the same fix.
+
+Device verification (emulator, injected magnetometer): beam points north with field `0:40:-20`, rotates east with `-40:0:-20`, and widens on a weak field (accuracy low). Screenshots: `.rea/device-test/23..25_beam_tuned_*.png`. Gates: analyze clean, full suite green (16 new beam tests), installed on emulator and the physical vivo device.
