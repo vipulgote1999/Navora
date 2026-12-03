@@ -142,5 +142,36 @@ void main() {
       expect(text, contains('navora://place'));
       expect(text, contains('18.5'));
     });
+
+    test('coordinate OSM fallback is a well-formed URL', () {
+      final uri = buildOsmFallbackLink(lat: 18.5, lng: 73.9);
+      expect(
+        uri.toString(),
+        'https://www.openstreetmap.org/?mlat=18.50000&mlon=73.90000'
+        '#map=17/18.50000/73.90000',
+      );
+    });
+  });
+
+  group('buildLocationShareText', () {
+    test('names the trip and carries an OSM coordinate link', () {
+      final text = buildLocationShareText(
+        lat: 18.5204,
+        lng: 73.8567,
+        tripName: 'Weekend Ride',
+      );
+      expect(text, contains('My live location on Weekend Ride'));
+      expect(text, contains('https://www.openstreetmap.org/'));
+      expect(text, contains('mlat=18.52040'));
+      expect(text, contains('mlon=73.85670'));
+      expect(text, contains('#map=17/18.52040/73.85670'));
+      expect(text, contains('Shared from Navora'));
+    });
+
+    test('omits the trip clause when the name is unknown or blank', () {
+      final text = buildLocationShareText(lat: 18.5, lng: 73.9, tripName: ' ');
+      expect(text, startsWith('My live location\n'));
+      expect(text, isNot(contains(' on ')));
+    });
   });
 }

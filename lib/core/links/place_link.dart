@@ -127,8 +127,9 @@ Uri buildOsmFallbackLink({
   return Uri(
     scheme: 'https',
     host: 'www.openstreetmap.org',
+    path: '/',
     queryParameters: {'mlat': _coord(lat), 'mlon': _coord(lng)},
-    fragment: '#map=17/${_coord(lat)}/${_coord(lng)}',
+    fragment: 'map=17/${_coord(lat)}/${_coord(lng)}',
   );
 }
 
@@ -170,6 +171,22 @@ String buildPlaceShareTextForPoi(PlacePoi poi) => buildPlaceShareText(
       osmType: poi.osmType,
       osmId: poi.osmId,
     );
+
+/// Share text for the rider's live position: an OSM coordinate link plus the
+/// trip name when known. Coordinates are the only data we have — never invent
+/// a place name or address. Used by the drawer's "Share my location" action.
+String buildLocationShareText({
+  required double lat,
+  required double lng,
+  String? tripName,
+}) {
+  final trimmed = tripName?.trim();
+  final header = trimmed == null || trimmed.isEmpty
+      ? 'My live location'
+      : 'My live location on $trimmed';
+  final osm = buildOsmFallbackLink(lat: lat, lng: lng);
+  return '$header\n$osm\nShared from Navora';
+}
 
 /// Distance helper used by tests/UI when showing a place: metres from [from].
 double placeDistanceM(LatLng from, double lat, double lng) => const Distance()
