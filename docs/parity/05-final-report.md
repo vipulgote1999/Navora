@@ -94,7 +94,7 @@
 ## 8. Suggested next increments (backlog, not blocking parity)
 
 1. Opt-in contour/hiking overlays (OpenTopoMap/Waymarked tiles probed working; default-off + attribution).
-2. Share-my-location row, offline route cache, KML import.
+2. Offline route cache, KML import (share-my-location delivered 2026-12-03).
 3. Transit probe with Transitous (coverage + terms) before any implementation.
 4. Device verification matrix and Play data-safety/Auto submission prep.
 
