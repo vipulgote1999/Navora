@@ -39,31 +39,43 @@ class TripDrawer extends ConsumerWidget {
     }
   }
 
+  /// Pushes [builder] after closing the drawer.
+  ///
+  /// Without this, tapping a drawer entry leaves the drawer open behind the
+  /// pushed screen; popping the screen reveals the drawer instead of the map.
+  Future<T?> _push<T>(BuildContext context, WidgetBuilder builder) {
+    final scaffold = Scaffold.of(context);
+    if (scaffold.isDrawerOpen) scaffold.closeDrawer();
+    return Navigator.of(context).push<T>(
+      MaterialPageRoute<T>(builder: builder),
+    );
+  }
+
   Future<void> _openCreate(BuildContext context, WidgetRef ref) async {
-    final id = await Navigator.of(context).push<String>(
-      MaterialPageRoute<String>(builder: (_) => const CreateTripScreen()),
+    final id = await _push<String>(
+      context,
+      (_) => const CreateTripScreen(),
     );
     if (id == null || !context.mounted) return;
     await _selectTrip(ref, id);
-    if (context.mounted) Navigator.of(context).pop();
   }
 
   Future<void> _openJoin(BuildContext context, WidgetRef ref) async {
-    final id = await Navigator.of(context).push<String>(
-      MaterialPageRoute<String>(builder: (_) => const JoinTripScreen()),
+    final id = await _push<String>(
+      context,
+      (_) => const JoinTripScreen(),
     );
     if (id == null || !context.mounted) return;
     await _selectTrip(ref, id);
-    if (context.mounted) Navigator.of(context).pop();
   }
 
   Future<void> _openSaved(BuildContext context, WidgetRef ref) async {
-    final id = await Navigator.of(context).push<String>(
-      MaterialPageRoute<String>(builder: (_) => const SavedTripsScreen()),
+    final id = await _push<String>(
+      context,
+      (_) => const SavedTripsScreen(),
     );
     if (id == null || !context.mounted) return;
     await _selectTrip(ref, id);
-    if (context.mounted) Navigator.of(context).pop();
   }
 
   /// Toggles the local privacy-pause flag for [tripId] (gates the future
@@ -161,8 +173,9 @@ class TripDrawer extends ConsumerWidget {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(double.infinity, 48),
             ),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const BookmarksScreen()),
+            onPressed: () => _push<void>(
+              context,
+              (_) => const BookmarksScreen(),
             ),
             child: const Text('Bookmarks'),
           ),
@@ -172,8 +185,9 @@ class TripDrawer extends ConsumerWidget {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(double.infinity, 48),
             ),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const TracksScreen()),
+            onPressed: () => _push<void>(
+              context,
+              (_) => const TracksScreen(),
             ),
             child: const Text('Tracks'),
           ),
@@ -215,7 +229,10 @@ class TripDrawer extends ConsumerWidget {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(double.infinity, 48),
               ),
-              onPressed: () => SettingsScreen.open(context),
+              onPressed: () => _push<void>(
+                context,
+                (_) => const SettingsScreen(),
+              ),
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

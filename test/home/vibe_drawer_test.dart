@@ -139,6 +139,22 @@ void main() {
     expect(find.byKey(const Key('join-trip-code')), findsOneWidget);
   });
 
+  testWidgets('drawer closes before pushing; back returns to the map', (
+    t,
+  ) async {
+    await _pumpDrawer(t);
+    await t.tap(find.text('Join trip'));
+    await t.pumpAndSettle();
+    expect(find.byType(JoinTripScreen), findsOneWidget);
+
+    await t.pageBack();
+    await t.pumpAndSettle();
+
+    expect(find.byType(JoinTripScreen), findsNothing);
+    final scaffold = t.state<ScaffoldState>(find.byType(Scaffold));
+    expect(scaffold.isDrawerOpen, isFalse);
+  });
+
   testWidgets('drawer Saved trips opens the saved-trips screen', (t) async {
     await _pumpDrawer(t);
     await t.tap(find.text('Saved trips'));
