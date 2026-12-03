@@ -48,9 +48,20 @@ run used a dedicated port (`emulator-5580`), 3 GB RAM, the pose app
 disabled, and animations off. The failures were environmental except for
 the drawer defect above.
 
+## Follow-up delivered: share live location (2026-12-03)
+
+- Drawer trip action (`Share my location`, 48 dp + Semantics) shares the
+  current fix as an OSM coordinate link named for the active trip.
+- No fix → "Waiting for a GPS fix"; no invented coordinates.
+- Fixed the coordinate OSM fallback URL: it previously emitted
+  `...#%23map=...` and omitted the host path slash, so shared links were
+  malformed.
+- Tests: helper + URL formatting + both drawer paths; full suite
+  **854 passed / 0 failed**, `flutter analyze` clean.
+
 ## Next increments (unchanged backlog)
 
 1. Opt-in contour/hiking overlays (OpenTopoMap/Waymarked; default-off + attribution).
-2. Share-my-location, offline route cache, KML import.
+2. Offline route cache, KML import.
 3. Transitous coverage/terms probe before transit work.
 4. Device matrix for Android Auto DHU, real-GPS drive/TTS, and Play/Auto submission prep.
