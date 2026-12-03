@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:navora/core/links/place_link.dart';
 import 'package:navora/features/auth/providers/auth_providers.dart';
 import 'package:navora/features/bookmarks/ui/bookmarks_screen.dart';
 import 'package:navora/features/home/providers/map_ui_providers.dart';
@@ -12,6 +13,7 @@ import 'package:navora/features/settings/settings_screen.dart';
 import 'package:navora/features/trips/ui/trip_share_card.dart';
 import 'package:navora/shared/models/trip.dart';
 import 'package:navora/shared/widgets/trip_card.dart';
+import 'package:share_plus/share_plus.dart';
 
 /// Drawer for the maps-home shell: auth line, Create/Join entry points, the
 /// saved-trips entry, actions for the active trip (share/QR, save, leave,
@@ -36,6 +38,38 @@ class TripDrawer extends ConsumerWidget {
     ref.read(selectedTripIdProvider.notifier).state = id;
     if (!ref.read(savedTripIdsProvider).contains(id)) {
       await toggleSavedTrip(ref, id);
+    }
+  }
+
+  /// Shares the rider's live position as an OSM link, naming the trip.
+  ///
+  /// No fix yet → honest SnackBar, never a fabricated coordinate. Share
+  /// failures (no share target) degrade to a SnackBar and never crash.
+  Future<void> _shareMyLocation(
+    BuildContext context,
+    WidgetRef ref,
+    Trip trip,
+  ) async {
+    final me = ref.read(myPositionProvider);
+    if (me == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Waiting for a GPS fix')),
+      );
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await Share.share(
+        buildLocationShareText(
+          lat: me.latitude,
+          lng: me.longitude,
+          tripName: trip.name,
+        ),
+      );
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text("Couldn't share location")),
+      );
     }
   }
 
@@ -272,6 +306,19 @@ class TripDrawer extends ConsumerWidget {
                       minHeight: 48,
                     ),
                     onPressed: () => showTripShareSheet(context, active),
+                  ),
+                ),
+                Semantics(
+                  label: 'Share my location',
+                  button: true,
+                  child: IconButton(
+                    icon: const Icon(Icons.share_location),
+                    tooltip: 'Share my location',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    onPressed: () => _shareMyLocation(context, ref, active),
                   ),
                 ),
                 Semantics(

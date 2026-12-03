@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:navora/features/bookmarks/ui/bookmarks_screen.dart';
 import 'package:navora/features/home/places/geocode_repository.dart';
@@ -20,10 +22,13 @@ import 'package:navora/features/trips/ui/trip_share_card.dart';
 Future<ProviderContainer> _pumpDrawer(
   WidgetTester t, {
   MockTripDataSource? repo,
+  LatLng? position,
 }) async {
   final container = ProviderContainer(
     overrides: [
       if (repo != null) tripRepositoryProvider.overrideWithValue(repo),
+      if (position != null)
+        myPositionProvider.overrideWith((ref) => position),
     ],
   );
   addTearDown(container.dispose);
@@ -182,6 +187,62 @@ void main() {
     expect(find.text('navora://join/TRIP-AB12'), findsOneWidget);
   });
 
+  testWidgets('drawer share my location without a fix stays honest', (
+    t,
+  ) async {
+    final repo = MockTripDataSource(joinCodeGenerator: () => 'TRIP-AB12');
+    await repo.createTrip(
+      name: 'Weekend Ride',
+      origin: 'Pune',
+      destination: 'Lonavala',
+      hostUid: 'mock-uid',
+    );
+    await _pumpDrawer(t, repo: repo);
+
+    await t.ensureVisible(find.bySemanticsLabel('Share my location'));
+    await t.tap(find.bySemanticsLabel('Share my location'));
+    await t.pumpAndSettle();
+
+    expect(find.text('Waiting for a GPS fix'), findsOneWidget);
+  });
+
+  testWidgets('drawer share my location sends the live OSM link', (t) async {
+    final repo = MockTripDataSource(joinCodeGenerator: () => 'TRIP-AB12');
+    await repo.createTrip(
+      name: 'Weekend Ride',
+      origin: 'Pune',
+      destination: 'Lonavala',
+      hostUid: 'mock-uid',
+    );
+    final calls = <MethodCall>[];
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return 'success';
+    });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    await _pumpDrawer(
+      t,
+      repo: repo,
+      position: const LatLng(18.5204, 73.8567),
+    );
+    await t.ensureVisible(find.bySemanticsLabel('Share my location'));
+    await t.tap(find.bySemanticsLabel('Share my location'));
+    await t.pumpAndSettle();
+
+    expect(calls, hasLength(1));
+    final text = (calls.single.arguments as Map)['text'] as String;
+    expect(text, contains('Weekend Ride'));
+    expect(text, contains('https://www.openstreetmap.org/'));
+    expect(text, contains('mlat=18.52040'));
+    expect(text, contains('mlon=73.85670'));
+  });
+
   testWidgets('drawer leave action removes membership', (t) async {
     final repo = MockTripDataSource(joinCodeGenerator: () => 'TRIP-AB12');
     final trip = await repo.createTrip(
@@ -201,6 +262,10 @@ void main() {
   });
 
   testWidgets('drawer privacy pause toggles and exposes semantics', (t) async {
+    t.view.physicalSize = const Size(800, 1200);
+    t.view.devicePixelRatio = 1.0;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
     final repo = MockTripDataSource(joinCodeGenerator: () => 'TRIP-AB12');
     final trip = await repo.createTrip(
       name: 'Weekend Ride',
